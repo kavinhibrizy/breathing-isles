@@ -1,9 +1,24 @@
-import type { Metadata } from "next";
-import "./globals.css";
+import type { Metadata } from 'next';
+import { Libre_Caslon_Display, Public_Sans } from 'next/font/google';
+import './globals.css';
+
+const displayFont = Libre_Caslon_Display({
+  weight: '400',
+  subsets: ['latin'],
+  variable: '--font-display',
+  display: 'swap',
+});
+
+const sansFont = Public_Sans({
+  subsets: ['latin'],
+  variable: '--font-sans',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
-  title: "UK Climate Co-Benefits Atlas",
-  description: "Interactive visualization of climate action co-benefits across the UK (2025-2050)",
+  title: 'The Breathing Isles — UK Climate Co-Benefits Atlas',
+  description:
+    'Interactive 3D data artwork exploring the modelled co-benefits and co-costs of UK climate action across 46,428 communities, 2025–2050.',
 };
 
 export default function RootLayout({
@@ -12,11 +27,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <head>
-        <link href='https://api.mapbox.com/mapbox-gl-js/v3.1.2/mapbox-gl.css' rel='stylesheet' />
-      </head>
-      <body className="antialiased">
+    <html lang="en-GB" className={`${displayFont.variable} ${sansFont.variable}`}>
+      <body className="bg-sea text-chalk font-sans antialiased selection:bg-chalk/20">
         {children}
       </body>
     </html>

@@ -38,3 +38,4 @@ next-env.d.ts
 *BACKUP*
 *_ORIGINAL_*
 public/data/uk_areas.geojson
+/data-raw/
