@@ -73,8 +73,10 @@ export default function PriorityPanel() {
   return (
     <div className="space-y-4 p-4 md:p-5">
       <div className="text-xs text-muted">
-        <span className="font-semibold text-ink">England only (33,755 areas).</span> Crosses today&apos;s
-        measured pressure with 2025–2050 modelled benefit. Wales, Scotland &amp; Northern Ireland keep
+        <span className="font-semibold text-ink">
+          England only ({condMeta.englandCount.toLocaleString('en-GB')} areas).
+        </span>{' '}
+        Crosses today&apos;s measured pressure with 2025–2050 modelled benefit. Wales, Scotland &amp; Northern Ireland keep
         2025–2050 figures without condition baselines.
       </div>
 

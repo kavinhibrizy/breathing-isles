@@ -97,10 +97,10 @@ export default function AboutModal() {
           <section>
             <h3 className="font-semibold text-ink">3. Small-Area Boundaries</h3>
             <p className="mt-1 text-xs text-muted">
-              Vector tiles (<span className="font-medium text-ink">areas.pmtiles</span>) combine all
-              46,428 polygons with zero null geometries: ONS Lower layer Super Output Areas (Dec 2021)
-              for England &amp; Wales (OGL v3.0), Scottish Government 2011 Data Zones, and NISRA
-              Census 2021 Data Zones (OGL v3.0).
+              Vector tiles (<span className="font-medium text-ink">areas.pmtiles</span>) combine all{' '}
+              {(meta?.count ?? 0).toLocaleString('en-GB')} polygons with zero null geometries: ONS Lower
+              layer Super Output Areas (Dec 2021) for England &amp; Wales (OGL v3.0), Scottish Government
+              2011 Data Zones, and NISRA Census 2021 Data Zones (OGL v3.0).
             </p>
           </section>
         </div>

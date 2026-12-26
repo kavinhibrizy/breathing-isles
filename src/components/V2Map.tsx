@@ -24,6 +24,7 @@ import {
   formatLayerRefInfo,
   formatQuantileCut,
 } from '../lib/formatters';
+import { ENGLAND_AREA_COUNT } from '../lib/conditionsCodec';
 import { BIVARIATE_COLORS, computeLiveResultSentence, describeBivariateCell } from '../lib/v2Analysis';
 
 function QuantileLegendBlock({
@@ -566,7 +567,7 @@ export default function V2Map() {
         const cell = combineResult.areaCells[idx];
         if (cell === 255) {
           hoverReadout =
-            combineResult.scope === 'england' && idx >= (condMeta?.englandCount ?? 33755)
+            combineResult.scope === 'england' && idx >= (condMeta?.englandCount ?? ENGLAND_AREA_COUNT)
               ? 'Condition data not yet added'
               : 'No data';
         } else {

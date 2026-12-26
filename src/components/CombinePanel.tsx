@@ -295,8 +295,8 @@ export default function CombinePanel() {
             <span className="font-semibold text-ink">3×3 thirds grid</span>
             <span className="text-[11px] text-muted">
               {combineResult.scope === 'england'
-                ? 'England · 33,755 areas'
-                : 'UK modelled · 46,426 areas'}
+                ? `England · ${combineResult.totalAreasInScope.toLocaleString('en-GB')} areas`
+                : `UK modelled · ${combineResult.totalAreasInScope.toLocaleString('en-GB')} areas`}
             </span>
           </div>
 

@@ -314,7 +314,7 @@ describe('Step 3 pipeline reconciliation: Combine, Priority Finder & Actions', (
       const cell8 = describeBivariateCell(8, pnBiv, meta, condMeta);
       expect(cell8.title).toBe('Both high');
       expect(cell8.sentence).toBe(
-        `${pnBiv.cellAreas[8].toLocaleString('en-GB')} neighbourhoods in England are both noisy and polluted.`
+        `${pnBiv.cellAreas[8].toLocaleString('en-GB')} neighbourhoods in England are both noisy and have fine-particle pollution (PM2.5).`
       );
       const top10 = getTop10CombineCellAreas(pnBiv, decodedAreas, meta, condMeta, names, 8, 10);
       expect(top10.entries).toHaveLength(10);

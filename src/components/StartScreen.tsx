@@ -33,7 +33,7 @@ export default function StartScreen() {
               Where is it both noisy and polluted?
             </span>
             <span className="mt-0.5 block text-[11px] leading-snug text-muted sm:mt-1 sm:text-xs sm:leading-normal">
-              Places in England facing high transport noise and fine particle air pollution together.
+              Places in England facing high transport noise and fine-particle pollution (PM2.5) together.
             </span>
           </button>
 

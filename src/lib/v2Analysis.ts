@@ -62,7 +62,8 @@ export const COMBINE_PRESETS: CombinePresetSpec[] = [
   {
     id: 'polluted_noisy',
     label: 'Polluted and noisy',
-    description: 'Two current conditions in England: Fine particles (PM2.5) and Transport noise (55 dB+).',
+    description:
+      'Two current conditions in England: fine-particle pollution (PM2.5) and transport noise (55 dB+).',
     layerA: { kind: 'condition', key: 'pm25' },
     layerB: { kind: 'condition', key: 'noise_55db' },
   },
@@ -673,7 +674,7 @@ export function describeBivariateCell(
     return {
       title: 'Both high',
       sentence: isPollutedNoisy
-        ? `${countStr} neighbourhoods in England are both noisy and polluted.`
+        ? `${countStr} neighbourhoods in England are both noisy and have fine-particle pollution (PM2.5).`
         : `${countStr} neighbourhoods ${scopePlace} sit in the highest third for both ${infoA.shortLabel} and ${infoB.shortLabel}.`,
     };
   }
@@ -960,7 +961,7 @@ export function computeLiveResultSentence(params: {
   }
 
   if (showStartScreen) {
-    return '46,428 neighbourhoods across Britain · choose a question to see the data.';
+    return `${meta.count.toLocaleString('en-GB')} neighbourhoods across Britain · choose a question to see the data.`;
   }
 
   if (workspaceTab === 'combine' && combineResult) {
@@ -1031,7 +1032,7 @@ export function computeLiveResultSentence(params: {
     return 'Modelled 2025–2050 excess heat benefit stays near £0 everywhere across the UK.';
   }
   if (cobCol.key === 'hassle_costs') {
-    const negCount = quantileSpec?.activeCount ?? 46423;
+    const negCount = quantileSpec?.activeCount ?? cobCol.negatives;
     const typ = formatGbpPerPerson(cobCol.perPersonMedian * 1_000_000);
     return `${negCount.toLocaleString('en-GB')} UK neighbourhoods show longer travel-time costs in 2025–2050 (${typ} per person in a typical area).`;
   }
@@ -1041,4 +1042,84 @@ export function computeLiveResultSentence(params: {
     false
   );
   return `Modelled ${cobCol.label.toLowerCase()} brings ${formatTotalBillionsOrMillions(cobCol.total, false)} across the UK, 2025–2050 (${typ} in a typical neighbourhood).`;
+}
+
+export interface StoryChapterSpec {
+  id: 'gives_back' | 'what_it_costs' | 'overlap' | 'act_first' | 'find_place';
+  stepLabel: string;
+  headline: string;
+  sentences: [string, string];
+  scopeNote: string;
+}
+
+export function buildStoryChapters(
+  meta: AreasMeta,
+  condMeta: ConditionsMeta
+): StoryChapterSpec[] {
+  const sumCol = meta.columns.find((c) => c.key === 'sum')!;
+  const physCol = meta.columns.find((c) => c.key === 'physical_activity')!;
+  const aqCol = meta.columns.find((c) => c.key === 'air_quality')!;
+  const hassleCol = meta.columns.find((c) => c.key === 'hassle_costs')!;
+
+  const airPm25Issue = condMeta.priorityIssues.find((p) => p.id === 'air_pm25')!;
+  const noiseIssue = condMeta.priorityIssues.find((p) => p.id === 'noise')!;
+  const coldIssue = condMeta.priorityIssues.find((p) => p.id === 'cold_homes')!;
+
+  const fpCol = condMeta.columns.find((c) => c.key === 'fuel_poverty')!;
+  const pmCol = condMeta.columns.find((c) => c.key === 'pm25')!;
+
+  const summary = condMeta.storySummary;
+
+  return [
+    {
+      id: 'gives_back',
+      stepLabel: 'Chapter 1 of 5',
+      headline: `Across the UK, climate action brings ${formatTotalBillionsOrMillions(sumCol.total, false)} in net benefit, 2025–2050`,
+      sentences: [
+        `${meta.modelledCount.toLocaleString('en-GB')} of ${meta.count.toLocaleString('en-GB')} neighbourhoods have a 2025–2050 net-benefit estimate, led by physical activity (${formatTotalBillionsOrMillions(physCol.total, false)}) and air quality (${formatTotalBillionsOrMillions(aqCol.total, false)}).`,
+        `A typical UK neighbourhood sees ${formatGbpPerPerson(sumCol.perPersonMedian * 1_000_000, false)} per person over the period.`,
+      ],
+      scopeNote: 'All UK small areas · 2025–2050 modelled present values',
+    },
+    {
+      id: 'what_it_costs',
+      stepLabel: 'Chapter 2 of 5',
+      headline: 'Almost everywhere pays in longer travel times',
+      sentences: [
+        `${hassleCol.negatives.toLocaleString('en-GB')} of ${meta.modelledCount.toLocaleString('en-GB')} modelled UK areas show a travel-time cost, with a typical impact of ${formatGbpPerPerson(hassleCol.perPersonMedian * 1_000_000)} per person.`,
+        `Only ${sumCol.negatives.toLocaleString('en-GB')} areas end with an overall net cost once health, warmth and cleaner air benefits are counted.`,
+      ],
+      scopeNote: 'All UK small areas · longer travel times (Hassle costs)',
+    },
+    {
+      id: 'overlap',
+      stepLabel: 'Chapter 3 of 5',
+      headline: `${summary.overlapAnyTwoTopThirdCount.toLocaleString('en-GB')} English neighbourhoods rank high on two or more pressures`,
+      sentences: [
+        `Here, "high" means England's top third on fine-particle pollution (PM2.5) or NO2, transport noise (55 dB+), or cold homes, and ${summary.overlapAllThreeCount.toLocaleString('en-GB')} areas rank high on all three.`,
+        `Wales, Scotland and Northern Ireland retain their 2025–2050 climate estimates and show ${condMeta.nonEnglandMessage.toLowerCase()}.`,
+      ],
+      scopeNote: `England (${summary.englandCount.toLocaleString('en-GB')} areas) · current pressures paired`,
+    },
+    {
+      id: 'act_first',
+      stepLabel: 'Chapter 4 of 5',
+      headline: 'Where to act first',
+      sentences: [
+        `Under England's top-third threshold, ${coldIssue.counts.actFirst.toLocaleString('en-GB')} neighbourhoods sit in Act first for cold homes, ${airPm25Issue.counts.actFirst.toLocaleString('en-GB')} for fine-particle pollution (PM2.5), and ${noiseIssue.counts.actFirst.toLocaleString('en-GB')} for transport noise.`,
+        'Areas raised above the map sit in Act first for cold homes, though Act first counts across issues overlap and must not be added up.',
+      ],
+      scopeNote: 'England · Cold homes Act first areas raised by count',
+    },
+    {
+      id: 'find_place',
+      stepLabel: 'Chapter 5 of 5',
+      headline: 'Find your place',
+      sentences: [
+        `Search any of ${meta.count.toLocaleString('en-GB')} UK areas to see how it compares against typical England levels (${formatConditionThreshold(fpCol.median, 'fuel_poverty')} fuel poverty, ${formatConditionThreshold(pmCol.median, 'pm25')} PM2.5).`,
+        'Check its biggest current issue, 2025–2050 modelled benefits and costs, and official options to consider.',
+      ],
+      scopeNote: 'Search or click any neighbourhood on the map',
+    },
+  ];
 }
