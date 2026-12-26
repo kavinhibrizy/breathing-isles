@@ -13,11 +13,13 @@ import AreaCard from '../components/AreaCard';
 import AboutModal from '../components/AboutModal';
 import StartScreen from '../components/StartScreen';
 import StoryPanel from '../components/StoryPanel';
+import ComparePanel from '../components/ComparePanel';
 
 const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'explore', label: 'Explore' },
   { id: 'combine', label: 'Combine' },
   { id: 'priority', label: 'Priority' },
+  { id: 'compare', label: 'Compare' },
 ];
 
 export default function HomePage() {
@@ -119,7 +121,11 @@ export default function HomePage() {
 
         {/* Right Side Panel (Desktop) / Bottom Sheet (Mobile) */}
         <aside
-          className={`flex min-h-0 w-full flex-col border-t border-line bg-panel md:h-full md:w-[420px] md:shrink-0 md:border-l md:border-t-0 lg:w-[445px] ${
+          className={`flex min-h-0 w-full flex-col border-t border-line bg-panel md:h-full md:shrink-0 md:border-l md:border-t-0 ${
+            workspaceTab === 'compare' && selectedAreaIdx === null && !showStartScreen && !storyActive
+              ? 'md:w-[500px] lg:w-[545px]'
+              : 'md:w-[420px] lg:w-[445px]'
+          } ${
             showStartScreen && selectedAreaIdx === null
               ? 'h-[60%]'
               : mobileSheetExpanded
@@ -148,7 +154,9 @@ export default function HomePage() {
                       ? 'Explore layers'
                       : workspaceTab === 'combine'
                         ? 'Combine two layers'
-                        : 'Priority finder'}
+                        : workspaceTab === 'priority'
+                          ? 'Priority finder'
+                          : 'Compare places'}
               </span>
               <button
                 type="button"
@@ -160,12 +168,12 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* Three Workspace Tabs (Explore | Combine | Priority), visible outside Start Screen & Tour */}
+          {/* Four Workspace Tabs (Explore | Combine | Priority | Compare), visible outside Start Screen & Tour */}
           {selectedAreaIdx === null && !showStartScreen && !storyActive && (
             <nav
               role="tablist"
               aria-label="Atlas workspace mode"
-              className="grid shrink-0 grid-cols-3 border-b border-line bg-panel px-2"
+              className="grid shrink-0 grid-cols-4 border-b border-line bg-panel px-2"
             >
               {WORKSPACE_TABS.map((tab) => {
                 const active = workspaceTab === tab.id;
@@ -200,8 +208,10 @@ export default function HomePage() {
               <ExplorePanel />
             ) : workspaceTab === 'combine' ? (
               <CombinePanel />
-            ) : (
+            ) : workspaceTab === 'priority' ? (
               <PriorityPanel />
+            ) : (
+              <ComparePanel />
             )}
           </div>
         </aside>

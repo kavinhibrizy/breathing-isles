@@ -27,6 +27,7 @@ import {
   type CombineMode,
   type CombinePresetSpec,
   type CombineResult,
+  type CompareTarget,
   type ExploreConditionKey,
   type LayerRef,
   type PriorityEvaluationResult,
@@ -185,6 +186,11 @@ interface AtlasV2State {
   priorityGroupFilter: 'all' | PriorityGroupId;
   priorityResult: PriorityEvaluationResult | null;
 
+  // Compare tab
+  compareTargetA: CompareTarget | null;
+  compareTargetB: CompareTarget | null;
+  compareNextSlot: 'A' | 'B';
+
   selectedAreaIdx: number | null;
   focusedLaIdx: number | null;
   hoveredAreaIdx: number | null;
@@ -226,6 +232,13 @@ interface AtlasV2State {
   setPriorityCutoffs: (pressureCutoff: number, gainCutoffGbp: number) => void;
   resetPriorityCutoffs: () => void;
   setPriorityGroupFilter: (filter: 'all' | PriorityGroupId) => void;
+
+  // Compare actions
+  setCompareTarget: (slot: 'A' | 'B', target: CompareTarget | null) => void;
+  swapCompareTargets: () => void;
+  startCompareFromArea: (areaIdx: number) => void;
+  pickAreaForCompare: (areaIdx: number) => void;
+  focusCompareTarget: (target: CompareTarget) => void;
 
   // Navigation & map actions
   selectArea: (idx: number | null, fly?: boolean) => void;
@@ -332,6 +345,10 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
   priorityGainCutoffGbp: 183.48,
   priorityGroupFilter: 'all',
   priorityResult: null,
+
+  compareTargetA: null,
+  compareTargetB: null,
+  compareNextSlot: 'A',
 
   selectedAreaIdx: null,
   focusedLaIdx: null,
@@ -962,6 +979,99 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
     }),
 
   setPriorityGroupFilter: (priorityGroupFilter) => set({ priorityGroupFilter }),
+
+  setCompareTarget: (slot, target) =>
+    set((state) => ({
+      compareTargetA: slot === 'A' ? target : state.compareTargetA,
+      compareTargetB: slot === 'B' ? target : state.compareTargetB,
+      compareNextSlot:
+        slot === 'A'
+          ? state.compareTargetB === null
+            ? 'B'
+            : 'A'
+          : state.compareTargetA === null
+            ? 'A'
+            : 'B',
+    })),
+
+  swapCompareTargets: () =>
+    set((state) => ({
+      compareTargetA: state.compareTargetB,
+      compareTargetB: state.compareTargetA,
+    })),
+
+  startCompareFromArea: (areaIdx) =>
+    set((state) => {
+      const target: CompareTarget = { kind: 'area', idx: areaIdx };
+      const existingB =
+        state.compareTargetB &&
+        !(state.compareTargetB.kind === 'area' && state.compareTargetB.idx === areaIdx)
+          ? state.compareTargetB
+          : null;
+      return {
+        workspaceTab: 'compare',
+        showStartScreen: false,
+        storyActive: false,
+        searchPromptMode: false,
+        selectedAreaIdx: null,
+        compareTargetA: target,
+        compareTargetB: existingB,
+        compareNextSlot: existingB ? 'A' : 'B',
+      };
+    }),
+
+  pickAreaForCompare: (areaIdx) =>
+    set((state) => {
+      const target: CompareTarget = { kind: 'area', idx: areaIdx };
+      const slot = state.compareTargetA === null ? 'A' : state.compareTargetB === null ? 'B' : state.compareNextSlot;
+      return {
+        compareTargetA: slot === 'A' ? target : state.compareTargetA,
+        compareTargetB: slot === 'B' ? target : state.compareTargetB,
+        compareNextSlot: slot === 'A' ? 'B' : 'A',
+      };
+    }),
+
+  focusCompareTarget: (target) => {
+    const state = get();
+    if (target.kind === 'area') {
+      if (!state.areaLonLat) return;
+      const lon = state.areaLonLat[target.idx * 2];
+      const lat = state.areaLonLat[target.idx * 2 + 1];
+      set({
+        focusedLaIdx: state.decodedAreas?.laIdx[target.idx] ?? null,
+        flyRequest: { id: flySeq++, center: [lon, lat], zoom: 11.4, pitch: 0, bearing: 0 },
+      });
+      return;
+    }
+    const { decodedAreas, areaLonLat, meta } = state;
+    if (!decodedAreas || !areaLonLat || !meta) return;
+    let minLon = Infinity;
+    let minLat = Infinity;
+    let maxLon = -Infinity;
+    let maxLat = -Infinity;
+    let hits = 0;
+    for (let i = 0; i < meta.count; i++) {
+      if (decodedAreas.laIdx[i] !== target.laIdx) continue;
+      const lon = areaLonLat[i * 2];
+      const lat = areaLonLat[i * 2 + 1];
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      hits++;
+    }
+    if (hits === 0) return;
+    const pad = Math.max(0.015, Math.min(0.08, (maxLon - minLon) * 0.15));
+    set({
+      focusedLaIdx: target.laIdx,
+      flyRequest: {
+        id: flySeq++,
+        bounds: [minLon - pad, minLat - pad, maxLon + pad, maxLat + pad],
+        pitch: 0,
+        bearing: 0,
+      },
+    });
+  },
 
   selectArea: (idx, fly = false) => {
     const state = get();

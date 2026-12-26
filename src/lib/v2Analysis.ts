@@ -13,7 +13,7 @@ import {
   type DecodedConditions,
 } from './conditionsCodec';
 
-export type WorkspaceTab = 'explore' | 'combine' | 'priority';
+export type WorkspaceTab = 'explore' | 'combine' | 'priority' | 'compare';
 export type CobensUnitMode = 'per_person' | 'per_area';
 
 export type ExploreConditionKey = Exclude<ConditionColumnKey, 'income_score'>;
@@ -99,6 +99,7 @@ export const BIVARIATE_COLORS: readonly string[] = [
 ];
 
 import {
+  countryNameForCode,
   formatCobensValue,
   formatConditionThreshold,
   formatConditionValue,
@@ -966,6 +967,10 @@ export function computeLiveResultSentence(params: {
     return `${ch.stepLabel}: ${ch.headline}`;
   }
 
+  if (workspaceTab === 'compare') {
+    return 'Compare any two UK neighbourhoods or two councils side by side — per person figures, with small differences flagged.';
+  }
+
   if (searchPromptMode && !showStartScreen && workspaceTab === 'explore') {
     return 'Search for a street name, town, council or code above, or click any place on the map.';
   }
@@ -1151,4 +1156,467 @@ export function computeEnglandOverlapCounts(
     out[i] = (highAir ? 1 : 0) + (highNoise ? 1 : 0) + (highCold ? 1 : 0);
   }
   return out;
+}
+
+export type CompareTarget =
+  | { kind: 'area'; idx: number }
+  | { kind: 'la'; laIdx: number };
+
+export interface ComparePlaceHeader {
+  target: CompareTarget;
+  title: string;
+  subtitle: string;
+  code: string;
+  countryName: string;
+  population: number;
+  areaCount: number;
+  isEngland: boolean;
+  hasCobensData: boolean;
+}
+
+export interface ConditionCompareRow {
+  key: ConditionColumnKey;
+  label: string;
+  valA: number;
+  valB: number;
+  formattedA: string;
+  formattedB: string;
+  diffFormatted: string;
+  tooSmallToMatter: boolean;
+  noteText: string;
+}
+
+export interface CobensCompareRow {
+  key: ValueColumnKey;
+  label: string;
+  kind: 'total' | 'benefit' | 'cost' | 'near_zero';
+  valA: number;
+  valB: number;
+  formattedA: string;
+  formattedB: string;
+  diffFormatted: string;
+  tooSmallToMatter: boolean;
+  noteText: string;
+}
+
+export interface CompareActionSummary {
+  rule: ActionRule;
+  aMatchedAreas: number;
+  aTotalAreas: number;
+  bMatchedAreas: number;
+  bTotalAreas: number;
+}
+
+export interface ComparisonReport {
+  placeA: ComparePlaceHeader;
+  placeB: ComparePlaceHeader;
+  mixedGranularity: boolean;
+  conditionRows: ConditionCompareRow[];
+  cobensRows: CobensCompareRow[];
+  actionSummaries: CompareActionSummary[];
+  tooSmallConditionCount: number;
+  tooSmallCobensCount: number;
+}
+
+interface InternalCompareProfile {
+  header: ComparePlaceHeader;
+  areaIndices: number[];
+  conditions: Record<ConditionColumnKey, number>;
+  cobensPp: Record<ValueColumnKey, number>;
+  actionCounts: Map<string, number>;
+}
+
+function buildInternalCompareProfile(
+  target: CompareTarget,
+  decodedAreas: DecodedAreas,
+  meta: AreasMeta,
+  decodedCond: DecodedConditions | null,
+  condMeta: ConditionsMeta | null,
+  actionsData: ActionsDataset | null,
+  names: string[] | null,
+  cache: Partial<Record<ValueColumnKey, Float64Array>>
+): InternalCompareProfile {
+  const emptyConditions: Record<ConditionColumnKey, number> = {
+    pm25: Number.NaN,
+    no2: Number.NaN,
+    noise_55db: Number.NaN,
+    fuel_poverty: Number.NaN,
+    income_score: Number.NaN,
+  };
+  const cobensPp = {} as Record<ValueColumnKey, number>;
+  const actionCounts = new Map<string, number>();
+
+  if (target.kind === 'area') {
+    const idx = target.idx;
+    const code = meta.codes[idx];
+    const name = names?.[idx] ?? code;
+    const la = meta.localAuthorities[decodedAreas.laIdx[idx]];
+    const pop = decodedAreas.population[idx];
+    const hasData = decodedAreas.hasData[idx] === 1;
+    const isEngland = idx < ENGLAND_AREA_COUNT && Boolean(decodedCond);
+
+    if (isEngland && decodedCond) {
+      emptyConditions.pm25 = decodedCond.pm25[idx];
+      emptyConditions.no2 = decodedCond.no2[idx];
+      emptyConditions.noise_55db = decodedCond.noise55Pct[idx];
+      emptyConditions.fuel_poverty = decodedCond.fuelPoverty[idx];
+      emptyConditions.income_score = decodedCond.incomeScore[idx];
+
+      const matched = matchActionsForArea(
+        idx,
+        actionsData,
+        decodedAreas,
+        meta,
+        decodedCond,
+        condMeta,
+        cache
+      );
+      for (const r of matched) {
+        actionCounts.set(r.id, 1);
+      }
+    }
+
+    for (const key of VALUE_COLUMNS) {
+      if (!hasData || pop <= 0) {
+        cobensPp[key] = Number.NaN;
+      } else {
+        const arr = getOrDecodeCobensRaw(key, decodedAreas, meta, cache);
+        cobensPp[key] = (arr[idx] * 1_000_000) / pop;
+      }
+    }
+
+    return {
+      header: {
+        target,
+        title: name,
+        subtitle: `${la?.name ?? 'Unknown council'} · Neighbourhood`,
+        code,
+        countryName: countryNameForCode(code),
+        population: pop,
+        areaCount: 1,
+        isEngland,
+        hasCobensData: hasData,
+      },
+      areaIndices: [idx],
+      conditions: emptyConditions,
+      cobensPp,
+      actionCounts,
+    };
+  }
+
+  // Local authority profile
+  const laIdx = target.laIdx;
+  const laMeta = meta.localAuthorities[laIdx];
+  const areaIndices: number[] = [];
+  let sumPopModelled = 0;
+
+  for (let i = 0; i < meta.count; i++) {
+    if (decodedAreas.laIdx[i] !== laIdx) continue;
+    areaIndices.push(i);
+    if (decodedAreas.hasData[i] === 1) {
+      sumPopModelled += decodedAreas.population[i];
+    }
+  }
+
+  const isEngland = laMeta.code.startsWith('E');
+  if (isEngland && condMeta) {
+    const laCond = condMeta.englandLAConditions.find((c) => c.code === laMeta.code);
+    if (laCond) {
+      emptyConditions.pm25 = laCond.pm25Mean;
+      emptyConditions.no2 = laCond.no2Mean;
+      emptyConditions.noise_55db = laCond.noise55PctMean;
+      emptyConditions.fuel_poverty = laCond.fuelPovertyPct;
+      emptyConditions.income_score = laCond.incomeScoreMean;
+    }
+    if (decodedCond && actionsData) {
+      for (const idx of areaIndices) {
+        const matched = matchActionsForArea(
+          idx,
+          actionsData,
+          decodedAreas,
+          meta,
+          decodedCond,
+          condMeta,
+          cache
+        );
+        for (const r of matched) {
+          actionCounts.set(r.id, (actionCounts.get(r.id) ?? 0) + 1);
+        }
+      }
+    }
+  }
+
+  for (const key of VALUE_COLUMNS) {
+    if (sumPopModelled <= 0) {
+      cobensPp[key] = Number.NaN;
+      continue;
+    }
+    const arr = getOrDecodeCobensRaw(key, decodedAreas, meta, cache);
+    let sumM = 0;
+    for (const idx of areaIndices) {
+      if (decodedAreas.hasData[idx] === 1) {
+        sumM += arr[idx];
+      }
+    }
+    cobensPp[key] = (sumM * 1_000_000) / sumPopModelled;
+  }
+
+  return {
+    header: {
+      target,
+      title: laMeta.name,
+      subtitle: `Local authority · ${laMeta.totalAreas.toLocaleString('en-GB')} areas`,
+      code: laMeta.code,
+      countryName:
+        laMeta.code.startsWith('E')
+          ? 'England'
+          : laMeta.code.startsWith('W')
+            ? 'Wales'
+            : laMeta.code.startsWith('S')
+              ? 'Scotland'
+              : 'Northern Ireland',
+      population: laMeta.population,
+      areaCount: laMeta.totalAreas,
+      isEngland,
+      hasCobensData: sumPopModelled > 0,
+    },
+    areaIndices,
+    conditions: emptyConditions,
+    cobensPp,
+    actionCounts,
+  };
+}
+
+function evaluateConditionDifference(
+  key: ConditionColumnKey,
+  valA: number,
+  valB: number
+): { diffFormatted: string; tooSmallToMatter: boolean; noteText: string } {
+  if (!Number.isFinite(valA) || !Number.isFinite(valB)) {
+    return {
+      diffFormatted: '—',
+      tooSmallToMatter: false,
+      noteText: 'Condition data not yet added outside England.',
+    };
+  }
+  const absDiff = Math.abs(valA - valB);
+  const higher = valA > valB ? 'A' : valB > valA ? 'B' : 'Same';
+
+  if (key === 'pm25') {
+    const tooSmall = absDiff < 0.5;
+    return {
+      diffFormatted:
+        tooSmall || higher === 'Same'
+          ? 'Similar'
+          : `${higher} +${absDiff.toFixed(1)} µg/m³`,
+      tooSmallToMatter: tooSmall,
+      noteText: tooSmall
+        ? 'Difference under 0.5 µg/m³ — too small to matter on a 1 km grid model.'
+        : `${higher} is higher on background PM2.5.`,
+    };
+  }
+  if (key === 'no2') {
+    const tooSmall = absDiff < 1.0;
+    return {
+      diffFormatted:
+        tooSmall || higher === 'Same'
+          ? 'Similar'
+          : `${higher} +${absDiff.toFixed(1)} µg/m³`,
+      tooSmallToMatter: tooSmall,
+      noteText: tooSmall
+        ? 'Difference under 1.0 µg/m³ — too small to matter on a 1 km grid model.'
+        : `${higher} is higher on background NO2.`,
+    };
+  }
+  if (key === 'noise_55db') {
+    const tooSmall = absDiff < 3.0;
+    return {
+      diffFormatted:
+        tooSmall || higher === 'Same' ? 'Similar' : `${higher} +${Math.round(absDiff)} pp`,
+      tooSmallToMatter: tooSmall,
+      noteText: tooSmall
+        ? 'Within 3 percentage points — difference too small to matter for modelled transport noise.'
+        : `${higher} has a noticeably larger share above 55 dB.`,
+    };
+  }
+  if (key === 'fuel_poverty') {
+    const tooSmall = absDiff < 1.5;
+    return {
+      diffFormatted:
+        tooSmall || higher === 'Same' ? 'Similar' : `${higher} +${absDiff.toFixed(1)} pp`,
+      tooSmallToMatter: tooSmall,
+      noteText: tooSmall
+        ? 'Within 1.5 percentage points — too small to matter for DESNZ small-area fuel poverty.'
+        : `${higher} has a materially higher share in fuel poverty.`,
+    };
+  }
+  // income_score
+  const tooSmall = absDiff < 2.0;
+  return {
+    diffFormatted:
+      tooSmall || higher === 'Same' ? 'Similar' : `${higher} +${absDiff.toFixed(1)} pp`,
+    tooSmallToMatter: tooSmall,
+    noteText: tooSmall
+      ? 'Within 2 percentage points — income context is broadly similar.'
+      : `${higher} has a higher share of low-income households.`,
+  };
+}
+
+function evaluateCobensDifference(
+  key: ValueColumnKey,
+  valA: number,
+  valB: number
+): { diffFormatted: string; tooSmallToMatter: boolean; noteText: string } {
+  if (!Number.isFinite(valA) || !Number.isFinite(valB)) {
+    return {
+      diffFormatted: '—',
+      tooSmallToMatter: false,
+      noteText: 'One place lacks CO-BENS modelled data.',
+    };
+  }
+  if (key === 'excess_heat') {
+    return {
+      diffFormatted: 'Near £0',
+      tooSmallToMatter: true,
+      noteText: 'Modelled excess heat is under £0.01 per person everywhere — too small to matter.',
+    };
+  }
+  const absDiff = Math.abs(valA - valB);
+  const scaleRef = Math.max(Math.abs(valA), Math.abs(valB));
+  const threshold = Math.max(25, scaleRef * 0.05);
+  const tooSmall = absDiff < threshold;
+  const higher = valA > valB ? 'A' : valB > valA ? 'B' : 'Same';
+
+  if (tooSmall || higher === 'Same') {
+    return {
+      diffFormatted: 'Similar',
+      tooSmallToMatter: true,
+      noteText: `Within ${formatGbpPerPerson(threshold, false)} (under 5%) on a 25-year modelled estimate — difference too small to matter.`,
+    };
+  }
+  const diffGbp = Math.round(absDiff).toLocaleString('en-GB');
+  const labelDir =
+    valA < 0 && valB < 0
+      ? valA < valB
+        ? 'A steeper cost'
+        : 'B steeper cost'
+      : `${higher} +£${diffGbp}`;
+  return {
+    diffFormatted: `${labelDir}/person`,
+    tooSmallToMatter: false,
+    noteText:
+      valA < 0 && valB < 0
+        ? `Differs by £${diffGbp} per person in modelled cost.`
+        : `${higher} sits £${diffGbp} per person higher in 2025–2050 benefit.`,
+  };
+}
+
+export function buildComparisonReport(
+  targetA: CompareTarget,
+  targetB: CompareTarget,
+  decodedAreas: DecodedAreas,
+  meta: AreasMeta,
+  decodedCond: DecodedConditions | null,
+  condMeta: ConditionsMeta | null,
+  actionsData: ActionsDataset | null,
+  names: string[] | null,
+  cache: Partial<Record<ValueColumnKey, Float64Array>>
+): ComparisonReport {
+  const profA = buildInternalCompareProfile(
+    targetA,
+    decodedAreas,
+    meta,
+    decodedCond,
+    condMeta,
+    actionsData,
+    names,
+    cache
+  );
+  const profB = buildInternalCompareProfile(
+    targetB,
+    decodedAreas,
+    meta,
+    decodedCond,
+    condMeta,
+    actionsData,
+    names,
+    cache
+  );
+
+  const condOrder: Array<{ key: ConditionColumnKey; label: string }> = [
+    { key: 'fuel_poverty', label: 'Cold homes (fuel poverty)' },
+    { key: 'noise_55db', label: 'Transport noise (55 dB+)' },
+    { key: 'pm25', label: 'Fine particles (PM2.5)' },
+    { key: 'no2', label: 'Nitrogen dioxide (NO2)' },
+    { key: 'income_score', label: 'Low-income households' },
+  ];
+
+  const conditionRows: ConditionCompareRow[] = condOrder.map(({ key, label }) => {
+    const valA = profA.conditions[key];
+    const valB = profB.conditions[key];
+    const evalDiff = evaluateConditionDifference(key, valA, valB);
+    return {
+      key,
+      label,
+      valA,
+      valB,
+      formattedA: Number.isFinite(valA)
+        ? formatConditionValue(valA, key)
+        : 'Condition data not yet added',
+      formattedB: Number.isFinite(valB)
+        ? formatConditionValue(valB, key)
+        : 'Condition data not yet added',
+      diffFormatted: evalDiff.diffFormatted,
+      tooSmallToMatter: evalDiff.tooSmallToMatter,
+      noteText: evalDiff.noteText,
+    };
+  });
+
+  const cobensRows: CobensCompareRow[] = VALUE_COLUMNS.map((key) => {
+    const colMeta = meta.columns.find((c) => c.key === key)!;
+    const valA = profA.cobensPp[key];
+    const valB = profB.cobensPp[key];
+    const evalDiff = evaluateCobensDifference(key, valA, valB);
+    const kind: CobensCompareRow['kind'] =
+      key === 'sum'
+        ? 'total'
+        : colMeta.isNearZero
+          ? 'near_zero'
+          : colMeta.total < 0
+            ? 'cost'
+            : 'benefit';
+    return {
+      key,
+      label: colMeta.label,
+      kind,
+      valA,
+      valB,
+      formattedA: Number.isFinite(valA) ? `${formatGbpPerPerson(valA)}` : 'No data',
+      formattedB: Number.isFinite(valB) ? `${formatGbpPerPerson(valB)}` : 'No data',
+      diffFormatted: evalDiff.diffFormatted,
+      tooSmallToMatter: evalDiff.tooSmallToMatter,
+      noteText: evalDiff.noteText,
+    };
+  });
+
+  const actionSummaries: CompareActionSummary[] = (actionsData?.rules ?? [])
+    .map((rule) => ({
+      rule,
+      aMatchedAreas: profA.actionCounts.get(rule.id) ?? 0,
+      aTotalAreas: profA.header.areaCount,
+      bMatchedAreas: profB.actionCounts.get(rule.id) ?? 0,
+      bTotalAreas: profB.header.areaCount,
+    }))
+    .filter((entry) => entry.aMatchedAreas > 0 || entry.bMatchedAreas > 0);
+
+  return {
+    placeA: profA.header,
+    placeB: profB.header,
+    mixedGranularity: targetA.kind !== targetB.kind,
+    conditionRows,
+    cobensRows,
+    actionSummaries,
+    tooSmallConditionCount: conditionRows.filter((r) => r.tooSmallToMatter).length,
+    tooSmallCobensCount: cobensRows.filter((r) => r.tooSmallToMatter).length,
+  };
 }

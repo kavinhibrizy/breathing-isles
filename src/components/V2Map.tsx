@@ -150,6 +150,8 @@ function getBoundsPadding(container: HTMLElement | null, compactMobileStart = fa
     : { top: 58, bottom: 96, left: 24, right: 24 };
 }
 
+const selectedCacheByMap = new WeakMap<maplibregl.Map, Set<number>>();
+
 const paintCacheByMap = new WeakMap<
   maplibregl.Map,
   { colors: string[]; opacities: Float32Array; heights: Float32Array }
@@ -214,6 +216,8 @@ export default function V2Map() {
   const priorityIssue = useAtlasV2Store((s) => s.priorityIssue);
   const priorityResult = useAtlasV2Store((s) => s.priorityResult);
   const priorityGroupFilter = useAtlasV2Store((s) => s.priorityGroupFilter);
+  const compareTargetA = useAtlasV2Store((s) => s.compareTargetA);
+  const compareTargetB = useAtlasV2Store((s) => s.compareTargetB);
   const selectedAreaIdx = useAtlasV2Store((s) => s.selectedAreaIdx);
   const focusedLaIdx = useAtlasV2Store((s) => s.focusedLaIdx);
   const flyRequest = useAtlasV2Store((s) => s.flyRequest);
@@ -229,7 +233,6 @@ export default function V2Map() {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const prevHoverRef = useRef<number | null>(null);
-  const prevSelectedRef = useRef<number | null>(null);
 
   const [mapReady, setMapReady] = useState(false);
   const [hoverTip, setHoverTip] = useState<HoverTip | null>(null);
@@ -423,12 +426,19 @@ export default function V2Map() {
           : ['areas-fill'];
       const hits = map.queryRenderedFeatures(e.point, { layers: queryLayers });
       if (!hits.length) {
-        st.selectArea(null);
+        if (st.workspaceTab !== 'compare') {
+          st.selectArea(null);
+        }
         return;
       }
       const rawId = hits[0].properties?.i ?? hits[0].id;
       const idx = typeof rawId === 'number' ? rawId : Number(rawId);
       if (!Number.isInteger(idx)) return;
+
+      if (st.workspaceTab === 'compare' && !st.storyActive && !st.showStartScreen && st.selectedAreaIdx === null) {
+        st.pickAreaForCompare(idx);
+        return;
+      }
 
       st.selectArea(idx, false);
       if (map.getZoom() < 8.4 || map.getPitch() > 1) {
@@ -483,26 +493,32 @@ export default function V2Map() {
     getActiveAreaColorAndOpacity,
   ]);
 
-  // Highlight active selected area polygon border cleanly
+  // Highlight active selected area or compared areas cleanly
   useEffect(() => {
     const map = mapRef.current;
     if (!mapReady || !map) return;
 
-    const prev = prevSelectedRef.current;
-    if (prev !== null && prev !== selectedAreaIdx) {
-      map.setFeatureState(
-        { source: 'areas', sourceLayer: 'areas', id: prev },
-        { selected: false }
-      );
-    }
+    const prevSet = selectedCacheByMap.get(map) ?? new Set<number>();
+    const nextSet = new Set<number>();
     if (selectedAreaIdx !== null) {
-      map.setFeatureState(
-        { source: 'areas', sourceLayer: 'areas', id: selectedAreaIdx },
-        { selected: true }
-      );
+      nextSet.add(selectedAreaIdx);
+    } else if (workspaceTab === 'compare' && !storyActive && !showStartScreen) {
+      if (compareTargetA?.kind === 'area') nextSet.add(compareTargetA.idx);
+      if (compareTargetB?.kind === 'area') nextSet.add(compareTargetB.idx);
     }
-    prevSelectedRef.current = selectedAreaIdx;
-  }, [mapReady, selectedAreaIdx]);
+
+    for (const id of prevSet) {
+      if (!nextSet.has(id)) {
+        map.setFeatureState({ source: 'areas', sourceLayer: 'areas', id }, { selected: false });
+      }
+    }
+    for (const id of nextSet) {
+      if (!prevSet.has(id)) {
+        map.setFeatureState({ source: 'areas', sourceLayer: 'areas', id }, { selected: true });
+      }
+    }
+    selectedCacheByMap.set(map, nextSet);
+  }, [mapReady, selectedAreaIdx, workspaceTab, storyActive, showStartScreen, compareTargetA, compareTargetB]);
 
   // Re-sync MapLibre canvas sizing when Start Screen height changes on mobile
   useEffect(() => {

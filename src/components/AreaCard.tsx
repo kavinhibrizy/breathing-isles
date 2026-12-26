@@ -35,6 +35,7 @@ export default function AreaCard() {
   const layerDomain = useAtlasV2Store((s) => s.layerDomain);
 
   const selectArea = useAtlasV2Store((s) => s.selectArea);
+  const startCompareFromArea = useAtlasV2Store((s) => s.startCompareFromArea);
   const setActiveCobensKey = useAtlasV2Store((s) => s.setActiveCobensKey);
   const setActiveConditionKey = useAtlasV2Store((s) => s.setActiveConditionKey);
   const getAreaCobensDisplayValue = useAtlasV2Store((s) => s.getAreaCobensDisplayValue);
@@ -202,7 +203,13 @@ export default function AreaCard() {
     matchedActions,
   });
   const backTabLabel =
-    workspaceTab === 'combine' ? 'Combine' : workspaceTab === 'priority' ? 'Priority' : 'Explore';
+    workspaceTab === 'combine'
+      ? 'Combine'
+      : workspaceTab === 'priority'
+        ? 'Priority'
+        : workspaceTab === 'compare'
+          ? 'Compare'
+          : 'Explore';
 
   return (
     <div className="space-y-5 p-4 md:p-5">
@@ -215,7 +222,16 @@ export default function AreaCard() {
         >
           Back to {backTabLabel}
         </button>
-        <span className="tabular-nums text-xs text-muted">{code}</span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => startCompareFromArea(idx)}
+            className="rounded border border-line bg-panel px-2 py-0.5 text-[11px] font-medium text-ink hover:border-ink/50 hover:bg-ground"
+          >
+            Compare with another place
+          </button>
+          <span className="tabular-nums text-xs text-muted">{code}</span>
+        </div>
       </div>
 
       {/* Area Title & Two-Line Summary Lead */}
