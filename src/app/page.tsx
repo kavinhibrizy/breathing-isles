@@ -1,18 +1,31 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React from 'react';
+import { useEffect } from 'react';
 import { useAtlasV2Store } from '../lib/atlasV2Store';
+import type { WorkspaceTab } from '../lib/v2Analysis';
 import V2Map from '../components/V2Map';
 import SearchBox from '../components/SearchBox';
 import ExplorePanel from '../components/ExplorePanel';
+import CombinePanel from '../components/CombinePanel';
+import PriorityPanel from '../components/PriorityPanel';
 import AreaCard from '../components/AreaCard';
 import AboutModal from '../components/AboutModal';
+
+const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
+  { id: 'explore', label: 'Explore' },
+  { id: 'combine', label: 'Combine' },
+  { id: 'priority', label: 'Priority' },
+];
 
 export default function HomePage() {
   const loadData = useAtlasV2Store((s) => s.loadData);
   const ready = useAtlasV2Store((s) => s.ready);
   const error = useAtlasV2Store((s) => s.error);
+  const workspaceTab = useAtlasV2Store((s) => s.workspaceTab);
+  const setWorkspaceTab = useAtlasV2Store((s) => s.setWorkspaceTab);
   const selectedAreaIdx = useAtlasV2Store((s) => s.selectedAreaIdx);
+  const searchResetNonce = useAtlasV2Store((s) => s.searchResetNonce);
   const names = useAtlasV2Store((s) => s.names);
   const meta = useAtlasV2Store((s) => s.meta);
   const mobileSheetExpanded = useAtlasV2Store((s) => s.mobileSheetExpanded);
@@ -42,7 +55,7 @@ export default function HomePage() {
         </div>
 
         <div className="order-3 w-full md:order-2 md:max-w-md md:flex-1">
-          <SearchBox />
+          <SearchBox key={searchResetNonce} />
         </div>
 
         <div className="order-2 flex items-center gap-2 md:order-3">
@@ -62,7 +75,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Main Split Workspace: ~65% Map Left, Structured Side Panel Right (Desktop) / Map + Sheet (Mobile) */}
+      {/* Main Split Workspace */}
       <main className="relative flex min-h-0 flex-1 flex-col md:flex-row">
         {/* Map Region */}
         <section
@@ -84,12 +97,22 @@ export default function HomePage() {
           className={`flex min-h-0 w-full flex-col border-t border-line bg-panel md:h-full md:w-[420px] md:shrink-0 md:border-l md:border-t-0 lg:w-[445px] ${
             mobileSheetExpanded ? 'h-[70%]' : 'h-[52%]'
           }`}
-          aria-label={selectedAreaIdx !== null ? 'Selected neighbourhood details' : 'Explore map layers'}
+          aria-label={
+            selectedAreaIdx !== null
+              ? 'Selected neighbourhood details'
+              : `${workspaceTab} workspace`
+          }
         >
           {/* Mobile sheet expand/collapse bar */}
-          <div className="flex shrink-0 items-center justify-between border-b border-line bg-panel px-4 py-2 md:hidden">
+          <div className="flex shrink-0 items-center justify-between border-b border-line bg-panel px-4 py-1.5 md:hidden">
             <span className="truncate text-xs font-semibold text-ink">
-              {selectedLabel ? `Area card · ${selectedLabel}` : 'Explore layers'}
+              {selectedLabel
+                ? `Area card · ${selectedLabel}`
+                : workspaceTab === 'explore'
+                  ? 'Explore layers'
+                  : workspaceTab === 'combine'
+                    ? 'Combine two layers'
+                    : 'Priority finder'}
             </span>
             <button
               type="button"
@@ -100,8 +123,45 @@ export default function HomePage() {
             </button>
           </div>
 
+          {/* Three Workspace Tabs (Explore | Combine | Priority), one task visible at a time */}
+          {selectedAreaIdx === null && (
+            <nav
+              role="tablist"
+              aria-label="Atlas workspace mode"
+              className="grid shrink-0 grid-cols-3 border-b border-line bg-panel px-2"
+            >
+              {WORKSPACE_TABS.map((tab) => {
+                const active = workspaceTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setWorkspaceTab(tab.id)}
+                    className={`border-b-2 px-2 py-2.5 text-center text-xs font-medium ${
+                      active
+                        ? 'border-action text-action font-semibold'
+                        : 'border-transparent text-muted hover:text-ink'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
           <div className="quiet-scroll min-h-0 flex-1 overflow-y-auto">
-            {selectedAreaIdx !== null ? <AreaCard /> : <ExplorePanel />}
+            {selectedAreaIdx !== null ? (
+              <AreaCard />
+            ) : workspaceTab === 'explore' ? (
+              <ExplorePanel />
+            ) : workspaceTab === 'combine' ? (
+              <CombinePanel />
+            ) : (
+              <PriorityPanel />
+            )}
           </div>
         </aside>
       </main>

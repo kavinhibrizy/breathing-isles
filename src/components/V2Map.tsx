@@ -14,13 +14,124 @@ import {
   GAIN_CLASS_COLORS,
   UK_DEFAULT_BOUNDS,
   useAtlasV2Store,
+  type CobensUnit,
+  type QuantileSpec,
 } from '../lib/atlasV2Store';
 import {
   formatCobensValue,
   formatConditionThreshold,
   formatConditionValue,
+  formatLayerRefInfo,
   formatQuantileCut,
 } from '../lib/formatters';
+import { BIVARIATE_COLORS } from '../lib/v2Analysis';
+
+function QuantileLegendBlock({
+  title,
+  subtitle,
+  unit,
+  spec,
+}: {
+  title: string;
+  subtitle: string;
+  unit: CobensUnit;
+  spec: QuantileSpec | null;
+}) {
+  if (!spec || spec.mode === 'near_zero') {
+    return (
+      <>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="font-semibold text-ink">{title}</span>
+          <span className="text-[11px] text-muted">{subtitle}</span>
+        </div>
+        <p className="mt-1.5 text-[11px] text-muted">
+          Near £0 everywhere across the UK (scale held unstretched).
+        </p>
+      </>
+    );
+  }
+
+  const palette = spec.mode === 'gains' ? GAIN_CLASS_COLORS : COST_CLASS_COLORS;
+  const signMul = spec.mode === 'gains' ? 1 : -1;
+  const [b0, b1, b2, b3, b4, b5] = spec.breaks;
+  const f = (n: number) => formatQuantileCut(signMul * n, unit);
+  const bandLabels = [
+    { name: 'Highest fifth', range: `${f(b4)} to ${f(b5)}`, color: palette[4] },
+    { name: 'Fourth fifth', range: `${f(b3)} – ${f(b4)}`, color: palette[3] },
+    { name: 'Middle fifth', range: `${f(b2)} – ${f(b3)}`, color: palette[2] },
+    { name: 'Second fifth', range: `${f(b1)} – ${f(b2)}`, color: palette[1] },
+    { name: 'Lowest fifth', range: `${f(b0)} – ${f(b1)}`, color: palette[0] },
+  ];
+
+  return (
+    <>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-semibold text-ink">{title}</span>
+        <span className="text-[11px] text-muted">{subtitle}</span>
+      </div>
+
+      <div className="mt-2 hidden space-y-1 text-[11px] tabular-nums sm:block">
+        {bandLabels.map((band) => (
+          <div key={band.name} className="flex items-center gap-2">
+            <span
+              className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+              style={{ backgroundColor: band.color }}
+            />
+            <span className="font-medium text-ink">{band.name}</span>
+            <span className="ml-auto text-muted">{band.range}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-2 sm:hidden">
+        <div className="grid h-2.5 w-full grid-cols-5 gap-0.5">
+          {palette.map((hex, k) => (
+            <div key={k} className="rounded-xs border border-line/70" style={{ backgroundColor: hex }} />
+          ))}
+        </div>
+        <div className="mt-1 flex justify-between gap-2 text-[10px] tabular-nums text-muted">
+          <span>Lowest fifth ({f(b0)})</span>
+          <span>Highest fifth ({f(b4)}+)</span>
+        </div>
+      </div>
+
+      {(spec.oppositeCount > 0 || spec.zeroCount > 100) && (
+        <div className="mt-1.5 space-y-0.5 border-t border-line pt-1.5 text-[11px] text-muted">
+          {spec.oppositeCount > 0 && (
+            <div className="flex items-center gap-2">
+              <span
+                className="h-2.5 w-3.5 shrink-0 rounded-xs border border-line"
+                style={{
+                  backgroundColor: spec.mode === 'gains' ? COST_CLASS_COLORS[4] : GAIN_CLASS_COLORS[4],
+                }}
+              />
+              <span>
+                {spec.mode === 'gains'
+                  ? `${spec.oppositeCount.toLocaleString('en-GB')} areas with net cost (< £0)`
+                  : `${spec.oppositeCount.toLocaleString('en-GB')} areas with net gain (> £0)`}
+              </span>
+            </div>
+          )}
+          {spec.zeroCount > 100 && (
+            <div className="flex items-center gap-2">
+              <span
+                className="h-2.5 w-3.5 shrink-0 rounded-xs border border-line"
+                style={{ backgroundColor: '#ECEFEE' }}
+              />
+              <span>£0 change ({spec.zeroCount.toLocaleString('en-GB')} areas)</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      <p className="mt-1.5 hidden text-[11px] text-muted sm:block">
+        {spec.mode === 'costs'
+          ? 'Five equal fifths of areas with costs.'
+          : 'Five equal fifths of areas with gains.'}
+      </p>
+    </>
+  );
+}
 
 interface HoverTip {
   left: number;
@@ -44,12 +155,18 @@ export default function V2Map() {
   const decodedCond = useAtlasV2Store((s) => s.decodedCond);
   const coastlineTopo = useAtlasV2Store((s) => s.coastlineTopo);
 
+  const workspaceTab = useAtlasV2Store((s) => s.workspaceTab);
   const layerDomain = useAtlasV2Store((s) => s.layerDomain);
   const activeCobensKey = useAtlasV2Store((s) => s.activeCobensKey);
   const cobensUnit = useAtlasV2Store((s) => s.cobensUnit);
   const quantileCache = useAtlasV2Store((s) => s.quantileCache);
   const activeConditionKey = useAtlasV2Store((s) => s.activeConditionKey);
   const incomeFilter = useAtlasV2Store((s) => s.incomeFilter);
+  const combineResult = useAtlasV2Store((s) => s.combineResult);
+  const bivariateCellFilter = useAtlasV2Store((s) => s.bivariateCellFilter);
+  const priorityIssue = useAtlasV2Store((s) => s.priorityIssue);
+  const priorityResult = useAtlasV2Store((s) => s.priorityResult);
+  const priorityGroupFilter = useAtlasV2Store((s) => s.priorityGroupFilter);
   const selectedAreaIdx = useAtlasV2Store((s) => s.selectedAreaIdx);
   const focusedLaIdx = useAtlasV2Store((s) => s.focusedLaIdx);
   const flyRequest = useAtlasV2Store((s) => s.flyRequest);
@@ -268,11 +385,16 @@ export default function V2Map() {
   }, [
     mapReady,
     meta,
+    workspaceTab,
     layerDomain,
     activeCobensKey,
     cobensUnit,
     activeConditionKey,
     incomeFilter,
+    combineResult,
+    bivariateCellFilter,
+    priorityResult,
+    priorityGroupFilter,
     getActiveAreaColorAndOpacity,
   ]);
 
@@ -334,7 +456,7 @@ export default function V2Map() {
   const activeCondMeta = condMeta?.columns.find((c) => c.key === activeConditionKey);
   const activeQuantileSpec = quantileCache[`${activeCobensKey}:${cobensUnit}`] ?? null;
 
-  // Build hover readout string safely
+  // Build hover readout string safely across Explore, Combine & Priority Finder
   let hoverReadout = '';
   let hoverPlace = '';
   let hoverCouncil = '';
@@ -342,7 +464,41 @@ export default function V2Map() {
     const idx = hoverTip.idx;
     hoverPlace = names[idx] ?? meta.codes[idx];
     hoverCouncil = meta.localAuthorities[decodedAreas.laIdx[idx]]?.name ?? '';
-    if (layerDomain === 'condition') {
+
+    if (workspaceTab === 'combine' && combineResult) {
+      if (combineResult.mode === 'total') {
+        hoverReadout = formatCobensValue(combineResult.values[idx], combineResult.unit);
+      } else {
+        const cell = combineResult.areaCells[idx];
+        if (cell === 255) {
+          hoverReadout =
+            combineResult.scope === 'england' && idx >= (condMeta?.englandCount ?? 33755)
+              ? 'Condition data not yet added'
+              : 'No data';
+        } else {
+          const infoA = formatLayerRefInfo(combineResult.layerA, meta, condMeta ?? null);
+          const infoB = formatLayerRefInfo(combineResult.layerB, meta, condMeta ?? null);
+          const colA = cell % 3;
+          const rowB = Math.floor(cell / 3);
+          const tag =
+            cell === 8
+              ? 'Both high'
+              : colA === 2 && rowB === 0
+                ? `Only ${infoA.shortLabel} high`
+                : colA === 0 && rowB === 2
+                  ? `Only ${infoB.shortLabel} high`
+                  : `${infoA.shortLabel} × ${infoB.shortLabel}`;
+          hoverReadout = tag;
+        }
+      }
+    } else if (workspaceTab === 'priority' && priorityResult) {
+      const code = priorityResult.areaGroups[idx];
+      if (code === 255) {
+        hoverReadout = 'Condition data not yet added';
+      } else {
+        hoverReadout = priorityResult.groups[code].label;
+      }
+    } else if (layerDomain === 'condition') {
       if (idx >= (condMeta?.englandCount ?? 0)) {
         hoverReadout = 'Condition data not yet added';
       } else if (decodedCond) {
@@ -410,112 +566,144 @@ export default function V2Map() {
 
       {/* Bottom-left Plain-Language Legend Card */}
       {meta && condMeta && (
-        <div className="pointer-events-auto absolute bottom-3 left-3 z-10 min-w-[235px] max-w-[calc(100%-64px)] rounded border border-line bg-panel/95 p-2.5 text-xs shadow-sm sm:min-w-[275px] sm:max-w-[310px] sm:p-3">
-          {layerDomain === 'cobens' && activeCobensMeta ? (
+        <div className="pointer-events-auto absolute bottom-3 left-3 z-10 min-w-[235px] max-w-[calc(100%-64px)] rounded border border-line bg-panel/95 p-2.5 text-xs shadow-sm sm:min-w-[275px] sm:max-w-[320px] sm:p-3">
+          {workspaceTab === 'combine' && combineResult ? (
+            combineResult.mode === 'total' ? (
+              <QuantileLegendBlock
+                title={`${formatLayerRefInfo(combineResult.layerA, meta, condMeta).shortLabel} + ${formatLayerRefInfo(combineResult.layerB, meta, condMeta).shortLabel}`}
+                subtitle={`Combined · ${combineResult.unit === 'per_person' ? 'per person' : 'per area'}`}
+                unit={combineResult.unit}
+                spec={combineResult.spec}
+              />
+            ) : (
+              (() => {
+                const infoA = formatLayerRefInfo(combineResult.layerA, meta, condMeta);
+                const infoB = formatLayerRefInfo(combineResult.layerB, meta, condMeta);
+                return (
+                  <>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-semibold text-ink">
+                        {infoA.shortLabel} × {infoB.shortLabel}
+                      </span>
+                      <span className="text-[11px] text-muted">
+                        {combineResult.scope === 'england' ? 'England' : 'All UK'}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-2 sm:mt-2 sm:gap-3">
+                      <div className="grid h-10 w-10 shrink-0 grid-cols-3 gap-0.5 rounded border border-line p-0.5 sm:h-12 sm:w-12">
+                        {[2, 1, 0].map((r) =>
+                          [0, 1, 2].map((c) => (
+                            <div
+                              key={`${r}-${c}`}
+                              style={{ backgroundColor: BIVARIATE_COLORS[r * 3 + c] }}
+                            />
+                          ))
+                        )}
+                      </div>
+                      <div className="space-y-0.5 text-[10px] sm:space-y-1 sm:text-[11px]">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                            style={{ backgroundColor: BIVARIATE_COLORS[8] }}
+                          />
+                          <span className="font-medium text-ink">Both high</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                            style={{ backgroundColor: BIVARIATE_COLORS[2] }}
+                          />
+                          <span className="text-ink">Only {infoA.shortLabel} is high</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                            style={{ backgroundColor: BIVARIATE_COLORS[6] }}
+                          />
+                          <span className="text-ink">Only {infoB.shortLabel} is high</span>
+                        </div>
+                        <div className="hidden items-center gap-1.5 sm:flex">
+                          <span
+                            className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                            style={{ backgroundColor: BIVARIATE_COLORS[0] }}
+                          />
+                          <span className="text-muted">Both lowest</span>
+                        </div>
+                      </div>
+                    </div>
+                    {combineResult.scope === 'england' && (
+                      <div className="mt-1.5 flex items-center gap-1.5 border-t border-line pt-1.5 text-[11px] text-muted">
+                        <span
+                          className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                          style={{ backgroundColor: CONDITION_THIRD_COLORS.noData }}
+                        />
+                        <span>Wales, Scotland &amp; NI: Condition data not yet added</span>
+                      </div>
+                    )}
+                  </>
+                );
+              })()
+            )
+          ) : workspaceTab === 'priority' && priorityResult ? (
             <>
               <div className="flex items-baseline justify-between gap-2">
-                <span className="font-semibold text-ink">{activeCobensMeta.label}</span>
-                <span className="text-[11px] text-muted">
-                  2025–2050 · {cobensUnit === 'per_person' ? 'per person' : 'per area'}
+                <span className="font-semibold text-ink">
+                  Priority ·{' '}
+                  {condMeta.priorityIssues.find((p) => p.id === priorityIssue)?.label}
                 </span>
+                <span className="text-[11px] text-muted">England only</span>
               </div>
-
-              {activeCobensMeta.isNearZero || !activeQuantileSpec ? (
-                <p className="mt-1.5 text-[11px] text-muted">
-                  Near £0 everywhere across the UK (scale held unstretched).
+              {/* Desktop 4 rows */}
+              <div className="mt-2 hidden space-y-1 text-[11px] sm:block">
+                {priorityResult.groups.map((grp) => (
+                  <div key={grp.id} className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                        style={{ backgroundColor: grp.color }}
+                      />
+                      <span className="font-medium text-ink">{grp.label}</span>
+                    </div>
+                    <span className="tabular-nums text-muted">
+                      {grp.areas.toLocaleString('en-GB')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {/* Mobile compact 2x2 grid so England map remains un-obscured */}
+              <div className="mt-1.5 grid grid-cols-2 gap-x-2.5 gap-y-1 text-[10px] sm:hidden">
+                {priorityResult.groups.map((grp) => (
+                  <div key={grp.id} className="flex items-center gap-1.5">
+                    <span
+                      className="h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                      style={{ backgroundColor: grp.color }}
+                    />
+                    <span className="truncate font-medium text-ink">
+                      {grp.id === 'needs_other' ? 'Other measures' : grp.label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {priorityIssue === 'noise' && (
+                <p className="mt-1 text-[10px] font-medium text-ink sm:mt-1.5 sm:text-[11px]">
+                  55 dB cut-off · combined transport noise only
                 </p>
-              ) : (
-                (() => {
-                  const palette =
-                    activeQuantileSpec.mode === 'gains' ? GAIN_CLASS_COLORS : COST_CLASS_COLORS;
-                  const signMul = activeQuantileSpec.mode === 'gains' ? 1 : -1;
-                  const [b0, b1, b2, b3, b4, b5] = activeQuantileSpec.breaks;
-                  const f = (n: number) => formatQuantileCut(signMul * n, cobensUnit);
-                  const bandLabels = [
-                    { name: 'Highest fifth', range: `${f(b4)} to ${f(b5)}`, color: palette[4] },
-                    { name: 'Fourth fifth', range: `${f(b3)} – ${f(b4)}`, color: palette[3] },
-                    { name: 'Middle fifth', range: `${f(b2)} – ${f(b3)}`, color: palette[2] },
-                    { name: 'Second fifth', range: `${f(b1)} – ${f(b2)}`, color: palette[1] },
-                    { name: 'Lowest fifth', range: `${f(b0)} – ${f(b1)}`, color: palette[0] },
-                  ];
-
-                  return (
-                    <>
-                      {/* Desktop: 5 explicit quantile rows in plain words */}
-                      <div className="mt-2 hidden space-y-1 text-[11px] tabular-nums sm:block">
-                        {bandLabels.map((band) => (
-                          <div key={band.name} className="flex items-center gap-2">
-                            <span
-                              className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
-                              style={{ backgroundColor: band.color }}
-                            />
-                            <span className="font-medium text-ink">{band.name}</span>
-                            <span className="ml-auto text-muted">{band.range}</span>
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Mobile compact 5-class bar */}
-                      <div className="mt-2 sm:hidden">
-                        <div className="grid h-2.5 w-full grid-cols-5 gap-0.5">
-                          {palette.map((hex, k) => (
-                            <div
-                              key={k}
-                              className="rounded-xs border border-line/70"
-                              style={{ backgroundColor: hex }}
-                            />
-                          ))}
-                        </div>
-                        <div className="mt-1 flex justify-between gap-2 text-[10px] tabular-nums text-muted">
-                          <span>Lowest fifth ({f(b0)})</span>
-                          <span>Highest fifth ({f(b4)}+)</span>
-                        </div>
-                      </div>
-
-                      {(activeQuantileSpec.oppositeCount > 0 || activeQuantileSpec.zeroCount > 0) && (
-                        <div className="mt-1.5 space-y-0.5 border-t border-line pt-1.5 text-[11px] text-muted">
-                          {activeQuantileSpec.oppositeCount > 0 && (
-                            <div className="flex items-center gap-2">
-                              <span
-                                className="h-2.5 w-3.5 shrink-0 rounded-xs border border-line"
-                                style={{
-                                  backgroundColor:
-                                    activeQuantileSpec.mode === 'gains'
-                                      ? COST_CLASS_COLORS[4]
-                                      : GAIN_CLASS_COLORS[4],
-                                }}
-                              />
-                              <span>
-                                {activeQuantileSpec.mode === 'gains'
-                                  ? `${activeQuantileSpec.oppositeCount.toLocaleString('en-GB')} areas with net cost (< £0)`
-                                  : `${activeQuantileSpec.oppositeCount.toLocaleString('en-GB')} areas with net gain (> £0)`}
-                              </span>
-                            </div>
-                          )}
-                          {activeQuantileSpec.zeroCount > 100 && (
-                            <div className="flex items-center gap-2">
-                              <span
-                                className="h-2.5 w-3.5 shrink-0 rounded-xs border border-line"
-                                style={{ backgroundColor: '#ECEFEE' }}
-                              />
-                              <span>
-                                £0 change ({activeQuantileSpec.zeroCount.toLocaleString('en-GB')} areas)
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  );
-                })()
               )}
-
-              <p className="mt-1.5 hidden text-[11px] text-muted sm:block">
-                {activeQuantileSpec?.mode === 'costs'
-                  ? 'Five equal fifths of areas with costs.'
-                  : 'Five equal fifths of areas with gains.'}
-              </p>
+              <div className="mt-1 flex items-center gap-1.5 border-t border-line pt-1 text-[10px] text-muted sm:mt-1.5 sm:pt-1.5 sm:text-[11px]">
+                <span
+                  className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                  style={{ backgroundColor: CONDITION_THIRD_COLORS.noData }}
+                />
+                <span>Wales, Scotland &amp; NI: Condition data not yet added</span>
+              </div>
             </>
+          ) : layerDomain === 'cobens' && activeCobensMeta ? (
+            <QuantileLegendBlock
+              title={activeCobensMeta.label}
+              subtitle={`2025–2050 · ${cobensUnit === 'per_person' ? 'per person' : 'per area'}`}
+              unit={cobensUnit}
+              spec={activeQuantileSpec}
+            />
           ) : activeCondMeta ? (
             <>
               <div className="flex items-baseline justify-between gap-2">

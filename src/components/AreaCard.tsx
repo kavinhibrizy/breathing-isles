@@ -11,19 +11,24 @@ import {
 import { useAtlasV2Store } from '../lib/atlasV2Store';
 import {
   countryNameForCode,
+  formatCheckedIsoDate,
   formatConditionThreshold,
   formatConditionValue,
   formatGbpPerPerson,
   formatMillionsPerArea,
   incomeDecilePlainLabel,
 } from '../lib/formatters';
+import { matchActionsForArea } from '../lib/v2Analysis';
 
 export default function AreaCard() {
   const meta = useAtlasV2Store((s) => s.meta);
   const condMeta = useAtlasV2Store((s) => s.condMeta);
+  const actionsData = useAtlasV2Store((s) => s.actionsData);
   const names = useAtlasV2Store((s) => s.names);
   const decodedAreas = useAtlasV2Store((s) => s.decodedAreas);
   const decodedCond = useAtlasV2Store((s) => s.decodedCond);
+  const columnCache = useAtlasV2Store((s) => s.columnCache);
+  const workspaceTab = useAtlasV2Store((s) => s.workspaceTab);
   const selectedAreaIdx = useAtlasV2Store((s) => s.selectedAreaIdx);
   const activeCobensKey = useAtlasV2Store((s) => s.activeCobensKey);
   const activeConditionKey = useAtlasV2Store((s) => s.activeConditionKey);
@@ -173,6 +178,18 @@ export default function AreaCard() {
     ...cobRows.map((r) => (Number.isFinite(r.perPerson) ? Math.abs(r.perPerson) : 0))
   );
 
+  const matchedActions = matchActionsForArea(
+    idx,
+    actionsData,
+    decodedAreas,
+    meta,
+    decodedCond,
+    condMeta,
+    columnCache
+  );
+  const backTabLabel =
+    workspaceTab === 'combine' ? 'Combine' : workspaceTab === 'priority' ? 'Priority' : 'Explore';
+
   return (
     <div className="space-y-5 p-4 md:p-5">
       {/* Top breadcrumb */}
@@ -182,7 +199,7 @@ export default function AreaCard() {
           onClick={() => selectArea(null)}
           className="text-xs font-medium text-action hover:underline"
         >
-          ← Back to Explore
+          ← Back to {backTabLabel}
         </button>
         <span className="tabular-nums text-xs text-muted">{code}</span>
       </div>
@@ -441,6 +458,64 @@ export default function AreaCard() {
             );
           })}
         </div>
+      </section>
+
+      {/* SECTION 3: OPTIONS TO CONSIDER (only when verified actions.json trigger is met) */}
+      <section aria-labelledby="area-actions-heading" className="space-y-2.5 border-t border-line pt-4">
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 id="area-actions-heading" className="text-xs font-semibold uppercase tracking-wide text-muted">
+            Options to consider
+          </h3>
+          {actionsData && (
+            <span className="text-[11px] text-muted">
+              Checked {formatCheckedIsoDate(actionsData.lastChecked)}
+            </span>
+          )}
+        </div>
+
+        {matchedActions.length === 0 ? (
+          <div className="rounded border border-line bg-ground p-3 text-xs text-muted">
+            {isEngland
+              ? 'No action rules in actions.json match the thresholds for this neighbourhood.'
+              : 'No rule applies here yet: verified action rules currently cover England only.'}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {matchedActions.map((rule) => (
+              <article
+                key={rule.id}
+                className="space-y-1.5 rounded border border-line bg-ground p-3 text-xs"
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-semibold text-action">{rule.issue}</span>
+                  <span className="text-[10px] text-muted">
+                    Last checked {formatCheckedIsoDate(rule.lastChecked)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-muted">{rule.trigger.summary}</p>
+                <p className="text-ink">
+                  <span className="font-semibold">Who can act:</span> {rule.whoCanAct}
+                </p>
+                <p className="text-ink">
+                  <span className="font-semibold">Action:</span> {rule.action}
+                </p>
+                <p className="text-muted">
+                  <span className="font-semibold text-ink">Trade-off:</span> {rule.tradeOff}
+                </p>
+                <div className="pt-0.5 text-[11px]">
+                  <a
+                    href={rule.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium text-action underline underline-offset-2 hover:text-ink"
+                  >
+                    {rule.sourceTitle}
+                  </a>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

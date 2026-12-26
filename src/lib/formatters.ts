@@ -1,6 +1,44 @@
-import { COLUMN_LABELS, type ValueColumnKey } from './areasCodec';
-import type { ConditionColumnKey } from './conditionsCodec';
-import type { CobensUnit } from './atlasV2Store';
+import { COLUMN_LABELS, type AreasMeta, type ValueColumnKey } from './areasCodec';
+import type { ConditionColumnKey, ConditionsMeta } from './conditionsCodec';
+import type { CobensUnitMode, LayerRef } from './v2Analysis';
+
+export function formatLayerRefInfo(
+  ref: LayerRef,
+  meta: AreasMeta | null,
+  condMeta: ConditionsMeta | null
+): { label: string; shortLabel: string; kindTag: string; isCondition: boolean; unitHint: string } {
+  if (ref.kind === 'condition') {
+    const col = condMeta?.columns.find((c) => c.key === ref.key);
+    return {
+      label: col?.label ?? ref.key,
+      shortLabel: col?.shortLabel ?? ref.key,
+      kindTag: 'Current condition (England only)',
+      isCondition: true,
+      unitHint: col?.unit ?? '',
+    };
+  }
+  const col = meta?.columns.find((c) => c.key === ref.key);
+  return {
+    label: col?.label ?? COLUMN_LABELS[ref.key],
+    shortLabel: col?.label ?? COLUMN_LABELS[ref.key],
+    kindTag: 'Modelled 2025–2050 (£)',
+    isCondition: false,
+    unitHint: '£ per person',
+  };
+}
+
+export function formatCheckedIsoDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return iso;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const mo = months[Number(m[2]) - 1] ?? m[2];
+  return `${Number(m[3])} ${mo} ${m[1]}`;
+}
+
+export function formatResidentsCount(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  return Math.round(n).toLocaleString('en-GB');
+}
 
 export function formatGbpPerPerson(val: number, includePlus = true): string {
   if (!Number.isFinite(val)) return 'No data';
@@ -34,14 +72,14 @@ export function formatMillionsPerArea(val: number, includePlus = true): string {
   return formatTotalBillionsOrMillions(val, includePlus);
 }
 
-export function formatCobensValue(val: number, unit: CobensUnit, includePlus = true): string {
+export function formatCobensValue(val: number, unit: CobensUnitMode, includePlus = true): string {
   if (!Number.isFinite(val)) return 'No data';
   return unit === 'per_person'
     ? `${formatGbpPerPerson(val, includePlus)} per person`
     : formatTotalBillionsOrMillions(val, includePlus);
 }
 
-export function formatQuantileCut(val: number, unit: CobensUnit): string {
+export function formatQuantileCut(val: number, unit: CobensUnitMode): string {
   if (!Number.isFinite(val)) return '£0';
   if (unit === 'per_area') {
     return formatTotalBillionsOrMillions(val, false);
