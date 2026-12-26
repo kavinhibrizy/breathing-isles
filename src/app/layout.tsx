@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
-import { Libre_Caslon_Display, Public_Sans } from 'next/font/google';
+import { Newsreader, Public_Sans } from 'next/font/google';
 import './globals.css';
 
-const displayFont = Libre_Caslon_Display({
-  weight: '400',
+const displayFont = Newsreader({
+  weight: ['400', '500'],
   subsets: ['latin'],
   variable: '--font-display',
   display: 'swap',
@@ -16,9 +16,9 @@ const sansFont = Public_Sans({
 });
 
 export const metadata: Metadata = {
-  title: 'The Breathing Isles — UK Climate Co-Benefits Atlas',
+  title: 'The Breathing Isles — UK & England Climate Action Atlas',
   description:
-    'Interactive 3D data artwork exploring the modelled co-benefits and co-costs of UK climate action across 46,428 communities, 2025–2050.',
+    'Interactive decision atlas combining current local conditions in England with modelled 2025–2050 UK climate action gains and costs.',
 };
 
 export default function RootLayout({
@@ -28,7 +28,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en-GB" className={`${displayFont.variable} ${sansFont.variable}`}>
-      <body className="bg-sea text-chalk font-sans antialiased selection:bg-chalk/20">
+      <body className="bg-ground text-ink font-sans antialiased selection:bg-action/15">
         {children}
       </body>
     </html>

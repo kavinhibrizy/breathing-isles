@@ -9,13 +9,16 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        sea: '#0B141B',
-        deep: '#15232D',
-        chalk: '#D9E2E1',
-        haze: '#7E939C',
-        mist: '#AABAC1',
-        benefit: '#4FB8E0',
-        cost: '#F29E4C',
+        ground: '#F7F9F8',
+        panel: '#FFFFFF',
+        water: '#E4EFF3',
+        ink: '#14232B',
+        muted: '#4E626B',
+        line: '#D8E2E0',
+        action: '#0B6E69',
+        'action-soft': '#E6F2F1',
+        pressure: '#A64B17',
+        'pressure-soft': '#FDF2EA',
       },
       fontFamily: {
         display: ['var(--font-display)', 'Georgia', 'serif'],

@@ -3,27 +3,27 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 html,
 body {
   margin: 0;
   padding: 0;
-  background-color: #0B141B;
-  color: #D9E2E1;
-  overflow: hidden;
+  background-color: #F7F9F8;
+  color: #14232B;
   height: 100%;
+  overflow: hidden;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Quiet thin scrollbar for mobile bottom sheet or compact readouts */
+/* Subtle custom scrollbars inside side panels and mobile bottom sheet */
 .quiet-scroll::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
 }
 
 .quiet-scroll::-webkit-scrollbar-track {
@@ -31,5 +31,14 @@ body {
 }
 
 .quiet-scroll::-webkit-scrollbar-thumb {
-  background: rgba(126, 147, 156, 0.35);
+  background: rgba(78, 98, 107, 0.28);
+  border-radius: 3px;
+}
+
+/* Keep MapLibre attribution unobtrusive and accessible on light ground */
+.maplibregl-ctrl-attrib {
+  font-family: var(--font-sans), system-ui, sans-serif !important;
+  font-size: 11px !important;
+  background: rgba(255, 255, 255, 0.85) !important;
+  color: #4E626B !important;
 }
