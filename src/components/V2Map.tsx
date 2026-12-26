@@ -152,28 +152,37 @@ function getBoundsPadding(container: HTMLElement | null, compactMobileStart = fa
 
 const paintCacheByMap = new WeakMap<
   maplibregl.Map,
-  { colors: string[]; opacities: Float32Array }
+  { colors: string[]; opacities: Float32Array; heights: Float32Array }
 >();
 
 function applyMapPaintDiff(
   map: maplibregl.Map,
   count: number,
-  getStyle: (idx: number) => { color: string; opacity: number }
+  getStyle: (idx: number) => { color: string; opacity: number; extrudeHeight: number }
 ) {
   let cache = paintCacheByMap.get(map);
   if (!cache || cache.colors.length !== count) {
     cache = {
       colors: new Array<string>(count).fill(''),
       opacities: new Float32Array(count).fill(-1),
+      heights: new Float32Array(count).fill(-1),
     };
     paintCacheByMap.set(map, cache);
   }
   for (let i = 0; i < count; i++) {
-    const { color, opacity } = getStyle(i);
-    if (cache.colors[i] !== color || Math.abs(cache.opacities[i] - opacity) > 1e-4) {
+    const { color, opacity, extrudeHeight } = getStyle(i);
+    if (
+      cache.colors[i] !== color ||
+      Math.abs(cache.opacities[i] - opacity) > 1e-4 ||
+      Math.abs(cache.heights[i] - extrudeHeight) > 0.5
+    ) {
       cache.colors[i] = color;
       cache.opacities[i] = opacity;
-      map.setFeatureState({ source: 'areas', sourceLayer: 'areas', id: i }, { c: color, o: opacity });
+      cache.heights[i] = extrudeHeight;
+      map.setFeatureState(
+        { source: 'areas', sourceLayer: 'areas', id: i },
+        { c: color, o: opacity, h: extrudeHeight }
+      );
     }
   }
 }
@@ -185,10 +194,13 @@ export default function V2Map() {
   const names = useAtlasV2Store((s) => s.names);
   const decodedAreas = useAtlasV2Store((s) => s.decodedAreas);
   const decodedCond = useAtlasV2Store((s) => s.decodedCond);
+  const overlapCounts = useAtlasV2Store((s) => s.overlapCounts);
   const coastlineTopo = useAtlasV2Store((s) => s.coastlineTopo);
 
   const workspaceTab = useAtlasV2Store((s) => s.workspaceTab);
   const showStartScreen = useAtlasV2Store((s) => s.showStartScreen);
+  const storyActive = useAtlasV2Store((s) => s.storyActive);
+  const storyStep = useAtlasV2Store((s) => s.storyStep);
   const searchPromptMode = useAtlasV2Store((s) => s.searchPromptMode);
   const layerDomain = useAtlasV2Store((s) => s.layerDomain);
   const activeCobensKey = useAtlasV2Store((s) => s.activeCobensKey);
@@ -244,6 +256,12 @@ export default function V2Map() {
       container: containerRef.current,
       style: {
         version: 8,
+        light: {
+          anchor: 'viewport',
+          color: '#ffffff',
+          intensity: 0.35,
+          position: [1.5, 200, 45],
+        },
         sources: {
           coastline: {
             type: 'geojson',
@@ -279,6 +297,22 @@ export default function V2Map() {
             paint: {
               'fill-color': ['coalesce', ['feature-state', 'c'], '#E2E8E7'],
               'fill-opacity': ['coalesce', ['feature-state', 'o'], 0.92],
+            },
+          },
+          {
+            id: 'areas-extrusion',
+            type: 'fill-extrusion',
+            source: 'areas',
+            'source-layer': 'areas',
+            layout: {
+              visibility: 'none',
+            },
+            paint: {
+              'fill-extrusion-color': ['coalesce', ['feature-state', 'c'], '#0B6E69'],
+              'fill-extrusion-height': ['coalesce', ['feature-state', 'h'], 0],
+              'fill-extrusion-base': 0,
+              'fill-extrusion-opacity': 0.94,
+              'fill-extrusion-vertical-gradient': true,
             },
           },
           {
@@ -382,22 +416,29 @@ export default function V2Map() {
     });
 
     map.on('click', (e: maplibregl.MapMouseEvent) => {
-      const hits = map.queryRenderedFeatures(e.point, { layers: ['areas-fill'] });
+      const st = useAtlasV2Store.getState();
+      const queryLayers =
+        st.storyActive && st.storyStep === 3 && map.getLayer('areas-extrusion')
+          ? ['areas-extrusion', 'areas-fill']
+          : ['areas-fill'];
+      const hits = map.queryRenderedFeatures(e.point, { layers: queryLayers });
       if (!hits.length) {
-        useAtlasV2Store.getState().selectArea(null);
+        st.selectArea(null);
         return;
       }
       const rawId = hits[0].properties?.i ?? hits[0].id;
       const idx = typeof rawId === 'number' ? rawId : Number(rawId);
       if (!Number.isInteger(idx)) return;
 
-      useAtlasV2Store.getState().selectArea(idx, false);
-      if (map.getZoom() < 8.4) {
+      st.selectArea(idx, false);
+      if (map.getZoom() < 8.4 || map.getPitch() > 1) {
         const lonLatArr = useAtlasV2Store.getState().areaLonLat;
         if (lonLatArr) {
           map.easeTo({
             center: [lonLatArr[idx * 2], lonLatArr[idx * 2 + 1]],
-            zoom: 9.8,
+            zoom: Math.max(map.getZoom(), 9.8),
+            pitch: 0,
+            bearing: 0,
             duration: reducedMotion ? 0 : 700,
           });
         }
@@ -413,15 +454,22 @@ export default function V2Map() {
     };
   }, [ready, coastlineGeoJson]);
 
-  // Apply dynamic polygon colours + opacity across changed features only (fast hover highlighting)
+  // Apply dynamic polygon colours + opacity + fill-extrusion state (Chapter 4 only)
   useEffect(() => {
     const map = mapRef.current;
     if (!mapReady || !map || !meta) return;
+    const showExtrusion = storyActive && storyStep === 3 && selectedAreaIdx === null;
+    if (map.getLayer('areas-extrusion')) {
+      map.setLayoutProperty('areas-extrusion', 'visibility', showExtrusion ? 'visible' : 'none');
+    }
     applyMapPaintDiff(map, meta.count, getActiveAreaColorAndOpacity);
   }, [
     mapReady,
     meta,
     workspaceTab,
+    storyActive,
+    storyStep,
+    selectedAreaIdx,
     layerDomain,
     activeCobensKey,
     cobensUnit,
@@ -474,13 +522,17 @@ export default function V2Map() {
     if (flyRequest.bounds) {
       map.fitBounds(flyRequest.bounds, {
         padding: getBoundsPadding(containerRef.current, showStartScreen),
-        duration: reducedMotion ? 0 : 750,
+        pitch: flyRequest.pitch ?? 0,
+        bearing: flyRequest.bearing ?? 0,
+        duration: reducedMotion ? 0 : 800,
       });
     } else if (flyRequest.center) {
       map.easeTo({
         center: flyRequest.center,
         zoom: flyRequest.zoom ?? 11.2,
-        duration: reducedMotion ? 0 : 750,
+        pitch: flyRequest.pitch ?? 0,
+        bearing: flyRequest.bearing ?? 0,
+        duration: reducedMotion ? 0 : 800,
       });
     }
   }, [mapReady, flyRequest, showStartScreen]);
@@ -507,6 +559,8 @@ export default function V2Map() {
     () =>
       computeLiveResultSentence({
         showStartScreen,
+        storyActive,
+        storyStep,
         searchPromptMode,
         selectedAreaIdx,
         workspaceTab,
@@ -529,6 +583,8 @@ export default function V2Map() {
       }),
     [
       showStartScreen,
+      storyActive,
+      storyStep,
       searchPromptMode,
       selectedAreaIdx,
       workspaceTab,
@@ -560,7 +616,19 @@ export default function V2Map() {
     hoverPlace = names[idx] ?? meta.codes[idx];
     hoverCouncil = meta.localAuthorities[decodedAreas.laIdx[idx]]?.name ?? '';
 
-    if (workspaceTab === 'combine' && combineResult) {
+    if (storyActive && storyStep === 2) {
+      if (!overlapCounts || idx >= ENGLAND_AREA_COUNT) {
+        hoverReadout = 'Condition data not yet added';
+      } else {
+        const hits = overlapCounts[idx];
+        hoverReadout =
+          hits === 3
+            ? 'Highest third on all 3 pressures'
+            : hits === 2
+              ? 'Highest third on 2 pressures'
+              : '0 or 1 pressure in highest third';
+      }
+    } else if (workspaceTab === 'combine' && combineResult) {
       if (combineResult.mode === 'total') {
         hoverReadout = formatCobensValue(combineResult.values[idx], combineResult.unit);
       } else {
@@ -689,7 +757,64 @@ export default function V2Map() {
                 : 'min-w-[235px] max-w-[calc(100%-64px)] sm:min-w-[275px] sm:max-w-[320px]'
             }`}
           >
-            {workspaceTab === 'combine' && combineResult ? (
+            {storyActive && storyStep === 2 ? (
+              <>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-semibold text-ink">Overlapping pressures</span>
+                  <span className="text-[11px] text-muted">England · top third</span>
+                </div>
+                <div className="mt-2 space-y-1 text-[11px] tabular-nums">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                        style={{ backgroundColor: '#8F2D14' }}
+                      />
+                      <span className="font-medium text-ink">High on all 3 issues</span>
+                    </div>
+                    <span className="text-muted">
+                      {condMeta.storySummary.overlapAllThreeCount.toLocaleString('en-GB')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                        style={{ backgroundColor: '#DF8E44' }}
+                      />
+                      <span className="font-medium text-ink">High on 2 issues</span>
+                    </div>
+                    <span className="text-muted">
+                      {(
+                        condMeta.storySummary.overlapAnyTwoTopThirdCount -
+                        condMeta.storySummary.overlapAllThreeCount
+                      ).toLocaleString('en-GB')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                        style={{ backgroundColor: '#E3E9E6' }}
+                      />
+                      <span className="text-ink">0 or 1 high</span>
+                    </div>
+                    <span className="text-muted">
+                      {(
+                        condMeta.englandCount - condMeta.storySummary.overlapAnyTwoTopThirdCount
+                      ).toLocaleString('en-GB')}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5 border-t border-line pt-1.5 text-[11px] text-muted">
+                  <span
+                    className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                    style={{ backgroundColor: CONDITION_THIRD_COLORS.noData }}
+                  />
+                  <span>Wales, Scotland &amp; NI: Condition data not yet added</span>
+                </div>
+              </>
+            ) : workspaceTab === 'combine' && combineResult ? (
               combineResult.mode === 'total' ? (
                 <QuantileLegendBlock
                   title={`${formatLayerRefInfo(combineResult.layerA, meta, condMeta).shortLabel} + ${formatLayerRefInfo(combineResult.layerB, meta, condMeta).shortLabel}`}
@@ -859,6 +984,11 @@ export default function V2Map() {
                 {priorityIssue === 'noise' && (
                   <p className="mt-1 text-[10px] font-medium text-ink sm:mt-1.5 sm:text-[11px]">
                     55 dB level · combined transport noise only
+                  </p>
+                )}
+                {storyActive && storyStep === 3 && (
+                  <p className="mt-1 text-[10px] font-medium text-action sm:mt-1.5 sm:text-[11px]">
+                    Act first areas raised above the map in 3D
                   </p>
                 )}
                 <div className="mt-1 flex items-center gap-1.5 border-t border-line pt-1 text-[10px] text-muted sm:mt-1.5 sm:pt-1.5 sm:text-[11px]">

@@ -12,6 +12,7 @@ import PriorityPanel from '../components/PriorityPanel';
 import AreaCard from '../components/AreaCard';
 import AboutModal from '../components/AboutModal';
 import StartScreen from '../components/StartScreen';
+import StoryPanel from '../components/StoryPanel';
 
 const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'explore', label: 'Explore' },
@@ -25,6 +26,8 @@ export default function HomePage() {
   const error = useAtlasV2Store((s) => s.error);
   const workspaceTab = useAtlasV2Store((s) => s.workspaceTab);
   const showStartScreen = useAtlasV2Store((s) => s.showStartScreen);
+  const storyActive = useAtlasV2Store((s) => s.storyActive);
+  const storyStep = useAtlasV2Store((s) => s.storyStep);
   const setWorkspaceTab = useAtlasV2Store((s) => s.setWorkspaceTab);
   const openStartScreen = useAtlasV2Store((s) => s.openStartScreen);
   const selectedAreaIdx = useAtlasV2Store((s) => s.selectedAreaIdx);
@@ -128,7 +131,9 @@ export default function HomePage() {
               ? 'Selected neighbourhood details'
               : showStartScreen
                 ? 'Starting questions'
-                : `${workspaceTab} workspace`
+                : storyActive
+                  ? `Guided tour chapter ${storyStep + 1}`
+                  : `${workspaceTab} workspace`
           }
         >
           {/* Mobile sheet expand/collapse bar */}
@@ -137,11 +142,13 @@ export default function HomePage() {
               <span className="truncate text-xs font-semibold text-ink">
                 {selectedLabel
                   ? `Area card · ${selectedLabel}`
-                  : workspaceTab === 'explore'
-                    ? 'Explore layers'
-                    : workspaceTab === 'combine'
-                      ? 'Combine two layers'
-                      : 'Priority finder'}
+                  : storyActive
+                    ? `2-minute tour · Chapter ${storyStep + 1} of 5`
+                    : workspaceTab === 'explore'
+                      ? 'Explore layers'
+                      : workspaceTab === 'combine'
+                        ? 'Combine two layers'
+                        : 'Priority finder'}
               </span>
               <button
                 type="button"
@@ -153,8 +160,8 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* Three Workspace Tabs (Explore | Combine | Priority), visible once a path starts */}
-          {selectedAreaIdx === null && !showStartScreen && (
+          {/* Three Workspace Tabs (Explore | Combine | Priority), visible outside Start Screen & Tour */}
+          {selectedAreaIdx === null && !showStartScreen && !storyActive && (
             <nav
               role="tablist"
               aria-label="Atlas workspace mode"
@@ -187,6 +194,8 @@ export default function HomePage() {
               <AreaCard />
             ) : showStartScreen ? (
               <StartScreen />
+            ) : storyActive ? (
+              <StoryPanel />
             ) : workspaceTab === 'explore' ? (
               <ExplorePanel />
             ) : workspaceTab === 'combine' ? (

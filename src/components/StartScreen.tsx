@@ -66,7 +66,15 @@ export default function StartScreen() {
           </button>
         </div>
 
-        <div className="pt-0.5 sm:pt-1">
+        <div className="flex flex-wrap items-center gap-2 pt-0.5 sm:pt-1">
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={() => useAtlasV2Store.getState().startStoryTour()}
+            className="inline-flex items-center rounded border border-action bg-action px-3.5 py-1.5 text-xs font-medium text-white hover:bg-action/90 focus:outline-none focus:ring-2 focus:ring-action/30 disabled:opacity-60"
+          >
+            Take the 2-minute tour
+          </button>
           <button
             type="button"
             disabled={!ready}
@@ -75,9 +83,6 @@ export default function StartScreen() {
           >
             Explore the map
           </button>
-          <span className="ml-2.5 text-[11px] text-muted">
-            Opens all UK and England layers
-          </span>
         </div>
       </div>
 

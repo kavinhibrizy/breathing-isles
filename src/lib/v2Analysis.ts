@@ -878,6 +878,8 @@ export function computeAreaQuickSummary(params: {
 
 export function computeLiveResultSentence(params: {
   showStartScreen: boolean;
+  storyActive?: boolean;
+  storyStep?: number;
   searchPromptMode: boolean;
   selectedAreaIdx: number | null;
   workspaceTab: WorkspaceTab;
@@ -900,6 +902,8 @@ export function computeLiveResultSentence(params: {
 }): string {
   const {
     showStartScreen,
+    storyActive = false,
+    storyStep = 0,
     searchPromptMode,
     selectedAreaIdx,
     workspaceTab,
@@ -954,6 +958,12 @@ export function computeLiveResultSentence(params: {
       return `${areaName} (${laName}) sits in England's highest third for ${highList.join(' and ')} (net climate benefit ${formatGbpPerPerson(pp)} per person).`;
     }
     return `${areaName} (${laName}) sits outside England's highest third on air, noise and cold homes (net climate benefit ${formatGbpPerPerson(pp)} per person).`;
+  }
+
+  if (storyActive) {
+    const chapters = buildStoryChapters(meta, condMeta);
+    const ch = chapters[Math.max(0, Math.min(chapters.length - 1, storyStep))];
+    return `${ch.stepLabel}: ${ch.headline}`;
   }
 
   if (searchPromptMode && !showStartScreen && workspaceTab === 'explore') {
@@ -1109,7 +1119,7 @@ export function buildStoryChapters(
         `Under England's top-third threshold, ${coldIssue.counts.actFirst.toLocaleString('en-GB')} neighbourhoods sit in Act first for cold homes, ${airPm25Issue.counts.actFirst.toLocaleString('en-GB')} for fine-particle pollution (PM2.5), and ${noiseIssue.counts.actFirst.toLocaleString('en-GB')} for transport noise.`,
         'Areas raised above the map sit in Act first for cold homes, though Act first counts across issues overlap and must not be added up.',
       ],
-      scopeNote: 'England · Cold homes Act first areas raised by count',
+      scopeNote: 'England · Cold homes Act first areas raised',
     },
     {
       id: 'find_place',
@@ -1122,4 +1132,23 @@ export function buildStoryChapters(
       scopeNote: 'Search or click any neighbourhood on the map',
     },
   ];
+}
+
+export function computeEnglandOverlapCounts(
+  decodedCond: DecodedConditions,
+  condMeta: ConditionsMeta
+): Uint8Array {
+  const pmCut = condMeta.columns.find((c) => c.key === 'pm25')!.topThirdCutoff;
+  const no2Cut = condMeta.columns.find((c) => c.key === 'no2')!.topThirdCutoff;
+  const noiseCut = condMeta.columns.find((c) => c.key === 'noise_55db')!.topThirdCutoff;
+  const fpCut = condMeta.columns.find((c) => c.key === 'fuel_poverty')!.topThirdCutoff;
+
+  const out = new Uint8Array(ENGLAND_AREA_COUNT);
+  for (let i = 0; i < ENGLAND_AREA_COUNT; i++) {
+    const highAir = decodedCond.pm25[i] >= pmCut || decodedCond.no2[i] >= no2Cut;
+    const highNoise = decodedCond.noise55Pct[i] >= noiseCut;
+    const highCold = decodedCond.fuelPoverty[i] >= fpCut;
+    out[i] = (highAir ? 1 : 0) + (highNoise ? 1 : 0) + (highCold ? 1 : 0);
+  }
+  return out;
 }

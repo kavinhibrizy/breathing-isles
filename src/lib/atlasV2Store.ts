@@ -19,6 +19,7 @@ import {
   BIVARIATE_COLORS,
   COMBINE_PRESETS,
   buildQuantileSpecFromValues,
+  computeEnglandOverlapCounts,
   evaluateCombineLayers,
   evaluatePriorityFinder,
   type ActionsDataset,
@@ -134,6 +135,8 @@ export interface FlyRequest {
   center?: [number, number];
   zoom?: number;
   bounds?: [number, number, number, number];
+  pitch?: number;
+  bearing?: number;
 }
 
 interface AtlasV2State {
@@ -146,6 +149,7 @@ interface AtlasV2State {
   names: string[] | null;
   decodedAreas: DecodedAreas | null;
   decodedCond: DecodedConditions | null;
+  overlapCounts: Uint8Array | null;
   coastlineTopo: unknown;
   areaLonLat: Float32Array | null;
   columnCache: Partial<Record<ValueColumnKey, Float64Array>>;
@@ -154,6 +158,8 @@ interface AtlasV2State {
 
   workspaceTab: WorkspaceTab;
   showStartScreen: boolean;
+  storyActive: boolean;
+  storyStep: number;
   searchPromptMode: boolean;
   searchFocusNonce: number;
 
@@ -191,6 +197,11 @@ interface AtlasV2State {
   setWorkspaceTab: (tab: WorkspaceTab) => void;
   openStartScreen: () => void;
   dismissStartToExplore: () => void;
+  startStoryTour: () => void;
+  setStoryStep: (step: number) => void;
+  nextStoryStep: () => void;
+  prevStoryStep: () => void;
+  skipStoryTour: () => void;
   startQuestionPollutedNoisy: () => void;
   startQuestionColdHomes: () => void;
   startQuestionMyPlace: () => void;
@@ -227,7 +238,11 @@ interface AtlasV2State {
 
   getCobensValues: (key: ValueColumnKey) => Float64Array | null;
   getAreaCobensDisplayValue: (areaIdx: number, key: ValueColumnKey) => number;
-  getActiveAreaColorAndOpacity: (areaIdx: number) => { color: string; opacity: number };
+  getActiveAreaColorAndOpacity: (areaIdx: number) => {
+    color: string;
+    opacity: number;
+    extrudeHeight: number;
+  };
   passesIncomeFilter: (areaIdx: number) => boolean;
   searchPlaces: (query: string, limit?: number) => SearchHit[];
 }
@@ -285,6 +300,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
   names: null,
   decodedAreas: null,
   decodedCond: null,
+  overlapCounts: null,
   coastlineTopo: null,
   areaLonLat: null,
   columnCache: {},
@@ -293,6 +309,8 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
 
   workspaceTab: 'explore',
   showStartScreen: true,
+  storyActive: false,
+  storyStep: 0,
   searchPromptMode: false,
   searchFocusNonce: 0,
 
@@ -396,6 +414,15 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       const sumCol = colCache.sum!;
       const sumSpecPp = makeCobensSpecForKey(decodedAreas, meta, sumCol, 'sum', 'per_person');
       const sumSpecArea = makeCobensSpecForKey(decodedAreas, meta, sumCol, 'sum', 'per_area');
+      const hassleCol = colCache.hassle_costs!;
+      const hassleSpecPp = makeCobensSpecForKey(
+        decodedAreas,
+        meta,
+        hassleCol,
+        'hassle_costs',
+        'per_person'
+      );
+      const overlapCounts = computeEnglandOverlapCounts(decodedCond, condMeta);
 
       const coldSpec = condMeta.priorityIssues.find((p) => p.id === 'cold_homes')!;
       const priorityResult = evaluatePriorityFinder(
@@ -428,6 +455,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
         names,
         decodedAreas,
         decodedCond,
+        overlapCounts,
         coastlineTopo,
         areaLonLat,
         codeToIndex,
@@ -435,6 +463,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
         quantileCache: {
           'sum:per_person': sumSpecPp,
           'sum:per_area': sumSpecArea,
+          'hassle_costs:per_person': hassleSpecPp,
         },
         priorityIssue: 'cold_homes',
         priorityPressureCutoff: coldSpec.pressureTopThird,
@@ -471,14 +500,15 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       return {
         workspaceTab: tab,
         showStartScreen: false,
+        storyActive: false,
         searchPromptMode: false,
         bivariateCellHover: null,
         selectedAreaIdx: null,
         searchResetNonce: state.selectedAreaIdx !== null ? state.searchResetNonce + 1 : state.searchResetNonce,
         flyRequest: wantsEnglandBounds
-          ? { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS }
+          ? { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS, pitch: 0, bearing: 0 }
           : wantsUkBounds
-            ? { id: flySeq++, bounds: UK_DEFAULT_BOUNDS }
+            ? { id: flySeq++, bounds: UK_DEFAULT_BOUNDS, pitch: 0, bearing: 0 }
             : state.flyRequest,
       };
     }),
@@ -486,33 +516,173 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
   openStartScreen: () =>
     set({
       showStartScreen: true,
+      storyActive: false,
       searchPromptMode: false,
       bivariateCellHover: null,
       selectedAreaIdx: null,
       focusedLaIdx: null,
-      flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS },
+      flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
     }),
 
   dismissStartToExplore: () =>
     set({
       showStartScreen: false,
+      storyActive: false,
       searchPromptMode: false,
       workspaceTab: 'explore',
       layerDomain: 'cobens',
-      flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS },
+      flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
     }),
+
+  startStoryTour: () => {
+    get().setStoryStep(0);
+  },
+
+  setStoryStep: (rawStep) => {
+    const step = Math.max(0, Math.min(4, rawStep));
+    const state = get();
+    const { decodedAreas, meta, decodedCond, condMeta, columnCache, quantileCache } = state;
+
+    if (step === 0 || step === 4) {
+      set({
+        showStartScreen: false,
+        storyActive: true,
+        storyStep: step,
+        searchPromptMode: false,
+        selectedAreaIdx: null,
+        focusedLaIdx: null,
+        bivariateCellHover: null,
+        workspaceTab: 'explore',
+        layerDomain: 'cobens',
+        activeCobensKey: 'sum',
+        cobensUnit: 'per_person',
+        incomeFilter: 'all',
+        flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
+      });
+      return;
+    }
+
+    if (step === 1) {
+      let nextQCache = quantileCache;
+      if (decodedAreas && meta && !quantileCache['hassle_costs:per_person']) {
+        const arr = columnCache.hassle_costs ?? decodeColumnValues(decodedAreas, meta, VALUE_COLUMNS.indexOf('hassle_costs'));
+        nextQCache = {
+          ...quantileCache,
+          'hassle_costs:per_person': makeCobensSpecForKey(decodedAreas, meta, arr, 'hassle_costs', 'per_person'),
+        };
+      }
+      set({
+        showStartScreen: false,
+        storyActive: true,
+        storyStep: 1,
+        searchPromptMode: false,
+        selectedAreaIdx: null,
+        focusedLaIdx: null,
+        bivariateCellHover: null,
+        workspaceTab: 'explore',
+        layerDomain: 'cobens',
+        activeCobensKey: 'hassle_costs',
+        cobensUnit: 'per_person',
+        incomeFilter: 'all',
+        quantileCache: nextQCache,
+        flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
+      });
+      return;
+    }
+
+    if (step === 2) {
+      set({
+        showStartScreen: false,
+        storyActive: true,
+        storyStep: 2,
+        searchPromptMode: false,
+        selectedAreaIdx: null,
+        focusedLaIdx: null,
+        bivariateCellHover: null,
+        flyRequest: { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
+      });
+      return;
+    }
+
+    // step === 3: Where to act first (Cold homes tilted 3D fill-extrusion)
+    let nextPriority = state.priorityResult;
+    let nextP = state.priorityPressureCutoff;
+    let nextG = state.priorityGainCutoffGbp;
+    if (decodedAreas && meta && decodedCond && condMeta) {
+      const coldSpec = condMeta.priorityIssues.find((p) => p.id === 'cold_homes')!;
+      nextP = coldSpec.pressureTopThird;
+      nextG = coldSpec.gainTopThirdGbp;
+      nextPriority = evaluatePriorityFinder(
+        'cold_homes',
+        coldSpec.pressureTopThird,
+        coldSpec.gainTopThirdGbp,
+        decodedAreas,
+        meta,
+        decodedCond,
+        columnCache
+      );
+    }
+    set({
+      showStartScreen: false,
+      storyActive: true,
+      storyStep: 3,
+      searchPromptMode: false,
+      selectedAreaIdx: null,
+      focusedLaIdx: null,
+      bivariateCellHover: null,
+      workspaceTab: 'priority',
+      priorityIssue: 'cold_homes',
+      priorityPressureCutoff: nextP,
+      priorityGainCutoffGbp: nextG,
+      priorityGroupFilter: 'all',
+      priorityResult: nextPriority,
+      flyRequest: { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS, pitch: 44, bearing: -12 },
+    });
+  },
+
+  nextStoryStep: () => {
+    const { storyStep } = get();
+    if (storyStep >= 4) {
+      set({ storyActive: false });
+      get().startQuestionMyPlace();
+      return;
+    }
+    get().setStoryStep(storyStep + 1);
+  },
+
+  prevStoryStep: () => {
+    const { storyStep } = get();
+    if (storyStep > 0) {
+      get().setStoryStep(storyStep - 1);
+    }
+  },
+
+  skipStoryTour: () => {
+    set({
+      storyActive: false,
+      showStartScreen: false,
+      searchPromptMode: false,
+      workspaceTab: 'explore',
+      layerDomain: 'cobens',
+      activeCobensKey: 'sum',
+      cobensUnit: 'per_person',
+      incomeFilter: 'all',
+      flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
+    });
+  },
 
   startQuestionPollutedNoisy: () => {
     const state = get();
     state.applyCombinePreset('polluted_noisy');
     set({
       showStartScreen: false,
+      storyActive: false,
       searchPromptMode: false,
       workspaceTab: 'combine',
       selectedAreaIdx: null,
       focusedLaIdx: null,
       bivariateCellHover: null,
-      flyRequest: { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS },
+      flyRequest: { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
     });
   },
 
@@ -521,25 +691,27 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
     state.setPriorityIssue('cold_homes');
     set({
       showStartScreen: false,
+      storyActive: false,
       searchPromptMode: false,
       workspaceTab: 'priority',
       selectedAreaIdx: null,
       focusedLaIdx: null,
       bivariateCellHover: null,
-      flyRequest: { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS },
+      flyRequest: { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
     });
   },
 
   startQuestionMyPlace: () =>
     set((state) => ({
       showStartScreen: false,
+      storyActive: false,
       searchPromptMode: true,
       searchFocusNonce: state.searchFocusNonce + 1,
       workspaceTab: 'explore',
       selectedAreaIdx: null,
       focusedLaIdx: null,
       bivariateCellHover: null,
-      flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS },
+      flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
     })),
 
   setLayerDomain: (layerDomain) =>
@@ -806,10 +978,11 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
     set({
       selectedAreaIdx: idx,
       showStartScreen: false,
+      storyActive: false,
       searchPromptMode: false,
       bivariateCellHover: null,
       focusedLaIdx: state.decodedAreas?.laIdx[idx] ?? null,
-      flyRequest: fly ? { id: flySeq++, center: [lon, lat], zoom: 11.4 } : state.flyRequest,
+      flyRequest: fly ? { id: flySeq++, center: [lon, lat], zoom: 11.4, pitch: 0, bearing: 0 } : state.flyRequest,
     });
   },
 
@@ -837,10 +1010,13 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       focusedLaIdx: laIdx,
       selectedAreaIdx: null,
       showStartScreen: false,
+      storyActive: false,
       searchPromptMode: false,
       flyRequest: {
         id: flySeq++,
         bounds: [minLon - pad, minLat - pad, maxLon + pad, maxLat + pad],
+        pitch: 0,
+        bearing: 0,
       },
     });
   },
@@ -860,13 +1036,18 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       return {
         selectedAreaIdx: null,
         focusedLaIdx: null,
+        storyActive: false,
+        searchPromptMode: false,
         searchResetNonce: state.searchResetNonce + 1,
         incomeFilter: 'all',
         bivariateCellFilter: null,
+        bivariateCellHover: null,
         priorityGroupFilter: 'all',
         flyRequest: {
           id: flySeq++,
           bounds: englandFramed ? ENGLAND_DEFAULT_BOUNDS : UK_DEFAULT_BOUNDS,
+          pitch: 0,
+          bearing: 0,
         },
       };
     }),
@@ -907,6 +1088,9 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
     const state = get();
     const {
       workspaceTab,
+      storyActive,
+      storyStep,
+      overlapCounts,
       meta,
       condMeta,
       decodedAreas,
@@ -916,44 +1100,60 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       cobensUnit,
       activeConditionKey,
     } = state;
-    if (!meta || !decodedAreas) return { color: '#E2E8E7', opacity: 0.9 };
+    if (!meta || !decodedAreas) return { color: '#E2E8E7', opacity: 0.9, extrudeHeight: 0 };
+
+    // STORY CHAPTER 3: Overlap pressures (0/1, 2, 3 high)
+    if (storyActive && storyStep === 2) {
+      if (!overlapCounts || areaIdx >= ENGLAND_AREA_COUNT) {
+        return { color: CONDITION_THIRD_COLORS.noData, opacity: 0.85, extrudeHeight: 0 };
+      }
+      const hits = overlapCounts[areaIdx];
+      if (hits === 3) return { color: '#8F2D14', opacity: 0.94, extrudeHeight: 0 };
+      if (hits === 2) return { color: '#DF8E44', opacity: 0.92, extrudeHeight: 0 };
+      return { color: '#E3E9E6', opacity: 0.65, extrudeHeight: 0 };
+    }
 
     // TAB 2: COMBINE
     if (workspaceTab === 'combine' && state.combineResult) {
       if (state.combineResult.mode === 'total') {
         if (decodedAreas.hasData[areaIdx] !== 1) {
-          return { color: CONDITION_THIRD_COLORS.noData, opacity: 0.85 };
+          return { color: CONDITION_THIRD_COLORS.noData, opacity: 0.85, extrudeHeight: 0 };
         }
         const val = state.combineResult.values[areaIdx];
         return {
           color: classifyQuantileColor(val, state.combineResult.spec),
           opacity: 0.92,
+          extrudeHeight: 0,
         };
       }
       const cell = state.combineResult.areaCells[areaIdx];
       if (cell === 255) {
-        return { color: CONDITION_THIRD_COLORS.noData, opacity: 0.85 };
+        return { color: CONDITION_THIRD_COLORS.noData, opacity: 0.85, extrudeHeight: 0 };
       }
       const focusCell = state.bivariateCellHover ?? state.bivariateCellFilter;
       const dimmed = focusCell !== null && focusCell !== cell;
       return {
         color: BIVARIATE_COLORS[cell],
         opacity: dimmed ? 0.14 : 0.92,
+        extrudeHeight: 0,
       };
     }
 
-    // TAB 3: PRIORITY FINDER (England only)
+    // TAB 3: PRIORITY FINDER (England only) & STORY CHAPTER 4 Extrusion
     if (workspaceTab === 'priority' && state.priorityResult) {
       const code = state.priorityResult.areaGroups[areaIdx];
       if (code === 255) {
-        return { color: CONDITION_THIRD_COLORS.noData, opacity: 0.85 };
+        return { color: CONDITION_THIRD_COLORS.noData, opacity: 0.85, extrudeHeight: 0 };
       }
       const grp = state.priorityResult.groups[code];
       const dimmed =
         state.priorityGroupFilter !== 'all' && state.priorityGroupFilter !== grp.id;
+      const raiseActFirst =
+        storyActive && storyStep === 3 && state.selectedAreaIdx === null && code === 0;
       return {
         color: grp.color,
         opacity: dimmed ? 0.14 : 0.92,
+        extrudeHeight: raiseActFirst ? 9000 : 0,
       };
     }
 
@@ -966,26 +1166,30 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
         return {
           color: CONDITION_THIRD_COLORS.noData,
           opacity: state.incomeFilter === 'all' ? 0.85 : 0.25,
+          extrudeHeight: 0,
         };
       }
       const val = getConditionValueAt(decodedCond, areaIdx, activeConditionKey);
       const col = condMeta.columns.find((c) => c.key === activeConditionKey);
       if (!col || !Number.isFinite(val)) {
-        return { color: CONDITION_THIRD_COLORS.noData, opacity: activeOpacity };
+        return { color: CONDITION_THIRD_COLORS.noData, opacity: activeOpacity, extrudeHeight: 0 };
       }
-      if (val >= col.topThirdCutoff) return { color: CONDITION_THIRD_COLORS.highest, opacity: activeOpacity };
-      if (val >= col.p33) return { color: CONDITION_THIRD_COLORS.middle, opacity: activeOpacity };
-      return { color: CONDITION_THIRD_COLORS.lowest, opacity: activeOpacity };
+      if (val >= col.topThirdCutoff)
+        return { color: CONDITION_THIRD_COLORS.highest, opacity: activeOpacity, extrudeHeight: 0 };
+      if (val >= col.p33)
+        return { color: CONDITION_THIRD_COLORS.middle, opacity: activeOpacity, extrudeHeight: 0 };
+      return { color: CONDITION_THIRD_COLORS.lowest, opacity: activeOpacity, extrudeHeight: 0 };
     }
 
     if (decodedAreas.hasData[areaIdx] !== 1) {
-      return { color: CONDITION_THIRD_COLORS.noData, opacity: activeOpacity };
+      return { color: CONDITION_THIRD_COLORS.noData, opacity: activeOpacity, extrudeHeight: 0 };
     }
     const spec = state.quantileCache[`${activeCobensKey}:${cobensUnit}`] ?? null;
     const val = state.getAreaCobensDisplayValue(areaIdx, activeCobensKey);
     return {
       color: classifyQuantileColor(val, spec),
       opacity: activeOpacity,
+      extrudeHeight: 0,
     };
   },
 

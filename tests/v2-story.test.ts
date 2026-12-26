@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AreasMeta } from '../src/lib/areasCodec';
-import type { ConditionsMeta } from '../src/lib/conditionsCodec';
+import { decodeConditionsBinary, type ConditionsMeta } from '../src/lib/conditionsCodec';
 import {
   COMBINE_PRESETS,
   buildStoryChapters,
+  computeEnglandOverlapCounts,
   computeLiveResultSentence,
   describeBivariateCell,
   type CombineBivariateResult,
@@ -140,5 +141,22 @@ describe('Story chapters & plain wording compliance (Step 1)', () => {
       quantileSpec: null,
     });
     expect(startLine).toContain(meta.count.toLocaleString('en-GB'));
+  });
+
+  it('matches Story Chapter 3 overlap array counts identically against conditions-en.json', () => {
+    const condBuf = fs.readFileSync(path.resolve('public/data/conditions-en.bin'));
+    const decodedCond = decodeConditionsBinary(
+      condBuf.buffer.slice(condBuf.byteOffset, condBuf.byteOffset + condBuf.byteLength),
+      condMeta
+    );
+    const counts = computeEnglandOverlapCounts(decodedCond, condMeta);
+    let twoPlus = 0;
+    let three = 0;
+    for (let i = 0; i < counts.length; i++) {
+      if (counts[i] >= 2) twoPlus++;
+      if (counts[i] === 3) three++;
+    }
+    expect(twoPlus).toBe(condMeta.storySummary.overlapAnyTwoTopThirdCount);
+    expect(three).toBe(condMeta.storySummary.overlapAllThreeCount);
   });
 });
