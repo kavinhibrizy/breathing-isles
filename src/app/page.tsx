@@ -1,9 +1,9 @@
 'use client';
 
-import React from 'react';
-import { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAtlasV2Store } from '../lib/atlasV2Store';
 import type { WorkspaceTab } from '../lib/v2Analysis';
+import { buildSearchParamsFromState, parseSearchParamsToState } from '../lib/v2UrlState';
 import V2Map from '../components/V2Map';
 import SearchBox from '../components/SearchBox';
 import ExplorePanel from '../components/ExplorePanel';
@@ -16,6 +16,7 @@ import StoryPanel from '../components/StoryPanel';
 import ComparePanel from '../components/ComparePanel';
 import PrintableAreaBrief from '../components/PrintableAreaBrief';
 import StartDioramaHost from '../components/StartDioramaHost';
+import DataTablePanel from '../components/DataTablePanel';
 
 const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'explore', label: 'Explore' },
@@ -41,13 +42,115 @@ export default function HomePage() {
   const searchResetNonce = useAtlasV2Store((s) => s.searchResetNonce);
   const names = useAtlasV2Store((s) => s.names);
   const meta = useAtlasV2Store((s) => s.meta);
+  const codeToIndex = useAtlasV2Store((s) => s.codeToIndex);
+  const layerDomain = useAtlasV2Store((s) => s.layerDomain);
+  const activeCobensKey = useAtlasV2Store((s) => s.activeCobensKey);
+  const cobensUnit = useAtlasV2Store((s) => s.cobensUnit);
+  const activeConditionKey = useAtlasV2Store((s) => s.activeConditionKey);
+  const combineMode = useAtlasV2Store((s) => s.combineMode);
+  const combineLayerA = useAtlasV2Store((s) => s.combineLayerA);
+  const combineLayerB = useAtlasV2Store((s) => s.combineLayerB);
+  const priorityIssue = useAtlasV2Store((s) => s.priorityIssue);
+  const compareTargetA = useAtlasV2Store((s) => s.compareTargetA);
+  const compareTargetB = useAtlasV2Store((s) => s.compareTargetB);
   const mobileSheetExpanded = useAtlasV2Store((s) => s.mobileSheetExpanded);
   const setMobileSheetExpanded = useAtlasV2Store((s) => s.setMobileSheetExpanded);
   const setAboutOpen = useAtlasV2Store((s) => s.setAboutOpen);
 
+  const [tableViewOpen, setTableViewOpen] = useState(() =>
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('tab') === 'table'
+      : false
+  );
+  const [copiedLink, setCopiedLink] = useState(false);
+  const didHydrateUrlRef = useRef(false);
+  const skipNextSyncRef = useRef(false);
+
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  // Hydrate initial state from shareable URL once data is ready
+  useEffect(() => {
+    if (!ready || !meta || didHydrateUrlRef.current) return;
+    didHydrateUrlRef.current = true;
+
+    const parsed = parseSearchParamsToState(window.location.search, meta, codeToIndex);
+    if (!parsed.hasParams) return;
+
+    skipNextSyncRef.current = true;
+    const st = useAtlasV2Store.getState();
+    st.dismissStartToExplore();
+    if (parsed.unit) st.setCobensUnit(parsed.unit);
+    if (parsed.cobensKey) st.setActiveCobensKey(parsed.cobensKey);
+    if (parsed.conditionKey) st.setActiveConditionKey(parsed.conditionKey);
+    if (parsed.domain) st.setLayerDomain(parsed.domain);
+    if (parsed.combineMode) st.setCombineMode(parsed.combineMode);
+    if (parsed.combineA) st.setCombineLayerA(parsed.combineA);
+    if (parsed.combineB) st.setCombineLayerB(parsed.combineB);
+    if (parsed.priorityIssue) st.setPriorityIssue(parsed.priorityIssue);
+    if (parsed.compareA) st.setCompareTarget('A', parsed.compareA);
+    if (parsed.compareB) st.setCompareTarget('B', parsed.compareB);
+
+    if (parsed.tab && parsed.tab !== 'table') {
+      st.setWorkspaceTab(parsed.tab);
+    }
+    if (parsed.areaIdx !== undefined) {
+      st.selectArea(parsed.areaIdx, true);
+    }
+  }, [ready, meta, codeToIndex]);
+
+  // Keep browser URL synced with active view, layer, area, and compare pair
+  useEffect(() => {
+    if (!ready || !meta || !didHydrateUrlRef.current) return;
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+    const params = buildSearchParamsFromState(
+      {
+        showStartScreen,
+        storyActive,
+        tableViewOpen,
+        workspaceTab,
+        layerDomain,
+        activeCobensKey,
+        cobensUnit,
+        activeConditionKey,
+        combineMode,
+        combineLayerA,
+        combineLayerB,
+        priorityIssue,
+        selectedAreaIdx,
+        compareTargetA,
+        compareTargetB,
+      },
+      meta
+    );
+    const qs = params.toString();
+    const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [
+    ready,
+    meta,
+    showStartScreen,
+    storyActive,
+    tableViewOpen,
+    workspaceTab,
+    layerDomain,
+    activeCobensKey,
+    cobensUnit,
+    activeConditionKey,
+    combineMode,
+    combineLayerA,
+    combineLayerB,
+    priorityIssue,
+    selectedAreaIdx,
+    compareTargetA,
+    compareTargetB,
+  ]);
 
   useEffect(() => {
     if (!dioramaFlightActive) return;
@@ -89,14 +192,52 @@ export default function HomePage() {
           <SearchBox key={searchResetNonce} />
         </div>
 
-        <div className="order-2 flex items-center gap-2 md:order-3">
+        <div className="order-2 flex items-center gap-1.5 md:order-3 md:gap-2">
           {!showStartScreen && (
             <button
               type="button"
-              onClick={openStartScreen}
+              onClick={() => {
+                setTableViewOpen(false);
+                openStartScreen();
+              }}
               className="rounded border border-line bg-panel px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-ground"
             >
               Questions
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={() => {
+              if (showStartScreen) {
+                useAtlasV2Store.getState().dismissStartToExplore();
+              }
+              setTableViewOpen((v) => !v);
+            }}
+            aria-pressed={tableViewOpen}
+            className={`rounded border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
+              tableViewOpen
+                ? 'border-action bg-action text-white'
+                : 'border-line bg-panel text-ink hover:bg-ground'
+            }`}
+          >
+            Table
+          </button>
+          {!showStartScreen && (
+            <button
+              type="button"
+              onClick={() => {
+                const url = window.location.href;
+                if (navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(url).then(() => {
+                    setCopiedLink(true);
+                    window.setTimeout(() => setCopiedLink(false), 2000);
+                  });
+                }
+              }}
+              className="hidden rounded border border-line bg-panel px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-ground sm:inline-flex"
+            >
+              {copiedLink ? 'Link copied' : 'Share link'}
             </button>
           )}
           <button
@@ -137,6 +278,8 @@ export default function HomePage() {
               flightActive={dioramaFlightActive}
               onFlightComplete={completeDioramaFlight}
             />
+          ) : tableViewOpen ? (
+            <DataTablePanel onClose={() => setTableViewOpen(false)} />
           ) : (
             <>
               <V2Map />

@@ -26,6 +26,17 @@ import {
 } from '../lib/formatters';
 import { ENGLAND_AREA_COUNT } from '../lib/conditionsCodec';
 import { BIVARIATE_COLORS, computeLiveResultSentence, describeBivariateCell } from '../lib/v2Analysis';
+import DataTablePanel from './DataTablePanel';
+
+function checkWebglSupported(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+  } catch {
+    return false;
+  }
+}
 
 function QuantileLegendBlock({
   title,
@@ -235,6 +246,7 @@ export default function V2Map() {
   const prevHoverRef = useRef<number | null>(null);
 
   const [mapReady, setMapReady] = useState(false);
+  const [webglFailed] = useState(() => !checkWebglSupported());
   const [hoverTip, setHoverTip] = useState<HoverTip | null>(null);
 
   const coastlineGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
@@ -246,7 +258,7 @@ export default function V2Map() {
 
   // Initialise MapLibre GL + PMTiles once data & coastline GeoJSON are ready
   useEffect(() => {
-    if (!ready || !containerRef.current || mapRef.current) return;
+    if (webglFailed || !ready || !containerRef.current || mapRef.current) return;
 
     const protocol = new Protocol();
     maplibregl.addProtocol('pmtiles', protocol.tile);
@@ -462,7 +474,7 @@ export default function V2Map() {
       setMapReady(false);
       maplibregl.removeProtocol('pmtiles');
     };
-  }, [ready, coastlineGeoJson]);
+  }, [ready, coastlineGeoJson, webglFailed]);
 
   // Apply dynamic polygon colours + opacity + fill-extrusion state (Chapter 4 only)
   useEffect(() => {
@@ -709,7 +721,11 @@ export default function V2Map() {
       )}
 
       <div className="relative min-h-0 flex-1">
-        <div ref={containerRef} className="h-full w-full" aria-label="Interactive UK climate map" />
+        {webglFailed ? (
+          <DataTablePanel isWebglFallback />
+        ) : (
+          <>
+            <div ref={containerRef} className="h-full w-full" aria-label="Interactive UK climate map" />
 
         {/* Top-left Quick City Focus Strip (hidden on mobile Start Screen so preview map stays unobstructed) */}
         <div
@@ -1091,6 +1107,8 @@ export default function V2Map() {
             <div className="text-[11px] text-muted">{hoverCouncil}</div>
             <div className="mt-0.5 tabular-nums font-medium text-ink">{hoverReadout}</div>
           </div>
+        )}
+          </>
         )}
       </div>
     </div>

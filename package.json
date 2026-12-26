@@ -11,7 +11,7 @@
     "build:conditions": "tsx scripts/build-v2-conditions.ts",
     "build:pmtiles": "tsx scripts/build-pmtiles.ts",
     "build:dem": "tsx scripts/build-dem.ts",
-    "test": "vitest run tests/public-data.test.ts tests/v2-conditions.test.ts tests/v2-pmtiles.test.ts tests/v2-combine-priority.test.ts tests/v2-story.test.ts tests/v2-compare.test.ts tests/v2-print-brief.test.ts tests/v2-dem.test.ts",
+    "test": "vitest run tests/public-data.test.ts tests/v2-conditions.test.ts tests/v2-pmtiles.test.ts tests/v2-combine-priority.test.ts tests/v2-story.test.ts tests/v2-compare.test.ts tests/v2-print-brief.test.ts tests/v2-dem.test.ts tests/v2-url-table.test.ts",
     "test:raw": "vitest run tests/raw-reconciliation.test.ts"
   },
   "dependencies": {

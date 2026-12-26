@@ -92,9 +92,9 @@ const TERRAIN_FRAGMENT_SHADER = /* glsl */ `
       baseColor = mix(baseColor, cPeak, smoothstep(680.0, 1080.0, vElev) * 0.40);
     }
 
-    // Combine real-time directional diffuse (normal map) with baked multi-azimuth hillshade
+    // Stronger sun-side shading & valley contrast without raising the 7x exaggeration
     float ndl = max(0.0, dot(n, uSunDir));
-    float shade = mix(0.58, 1.22, clamp(hillshade * 0.60 + (0.30 + ndl * 0.70) * 0.40, 0.0, 1.0));
+    float shade = mix(0.46, 1.32, clamp(hillshade * 0.62 + (0.24 + ndl * 0.76) * 0.38, 0.0, 1.0));
 
     vec3 warmSun = vec3(1.06, 1.00, 0.90);
     vec3 coolShadow = vec3(0.86, 0.91, 0.95);
@@ -154,14 +154,14 @@ const SEABED_FRAGMENT_SHADER = /* glsl */ `
     float inBounds = step(0.0, demUv.x) * step(demUv.x, 1.0) * step(0.0, demUv.y) * step(demUv.y, 1.0);
     float coast = mix(1.0, texture2D(uCoastTex, clamp(demUv, 0.0, 1.0)).r, inBounds);
 
-    // Bright North Atlantic blue-teal (#2F6F86) -> soft shallow coastal gradient (#7FC0C4)
+    // Bright North Atlantic blue-teal (#2F6F86) -> narrower, crisper shallow coastal rim (#7FC0C4)
     vec3 deepCol = vec3(0.184, 0.435, 0.525);    // #2F6F86
     vec3 shallowCol = vec3(0.498, 0.753, 0.769); // #7FC0C4
-    vec3 col = mix(shallowCol, deepCol, smoothstep(0.02, 0.34, coast));
+    vec3 col = mix(shallowCol, deepCol, smoothstep(0.01, 0.14, coast));
 
-    // Very faint shoreline foam whisper only (no cyan glow)
+    // Very faint shoreline foam whisper only
     float n = vnoise(vWorldPos.xz * 12.0);
-    float faintFoam = (1.0 - smoothstep(0.004, 0.032, coast)) * smoothstep(0.55, 0.85, n) * 0.20;
+    float faintFoam = (1.0 - smoothstep(0.004, 0.024, coast)) * smoothstep(0.58, 0.86, n) * 0.16;
     col = mix(col, vec3(0.95, 0.98, 0.99), faintFoam);
 
     float dist = length(cameraPosition - vWorldPos);
@@ -444,10 +444,10 @@ function CityLabelDots({
  * on both desktop and mobile (Ireland may be partly cropped on narrow screens).
  */
 function computeFitDistance(bounds: DemBounds, fovDeg: number, aspect: number, polarRad: number): number {
-  const cx = (bounds.minX + bounds.maxX) * 0.5;
-  const cz = (bounds.minZ + bounds.maxZ) * 0.5;
-  const padX = 0.12;
-  const padZ = 0.14;
+  const cx = (bounds.minX + bounds.maxX) * 0.5 + 0.28;
+  const cz = (bounds.minZ + bounds.maxZ) * 0.5 - 0.18;
+  const padX = 0.08;
+  const padZ = 0.08;
   const corners = [
     [bounds.minX - padX, 0, bounds.minZ - padZ],
     [bounds.maxX + padX, 0, bounds.minZ - padZ],
@@ -462,9 +462,9 @@ function computeFitDistance(bounds: DemBounds, fovDeg: number, aspect: number, p
   const sinP = Math.sin(polarRad);
   const cosP = Math.cos(polarRad);
 
-  // Target ~85% vertical fill while keeping GB + Northern Ireland whole horizontally
-  const targetNdcX = 0.90;
-  const targetNdcY = 0.87;
+  // Move camera a little closer and centre GB so less empty sea appears at the top
+  const targetNdcX = 0.91;
+  const targetNdcY = 0.91;
 
   let requiredDist = 11;
   for (const [wx, wy, wz] of corners) {
@@ -511,7 +511,12 @@ function CameraRigAndStats({
   const tmpTargetRef = useRef(new THREE.Vector3());
 
   const baseTarget = useMemo(
-    () => new THREE.Vector3((bounds.minX + bounds.maxX) * 0.5, 0.06, (bounds.minZ + bounds.maxZ) * 0.5),
+    () =>
+      new THREE.Vector3(
+        (bounds.minX + bounds.maxX) * 0.5 + 0.28,
+        0.06,
+        (bounds.minZ + bounds.maxZ) * 0.5 - 0.18
+      ),
     [bounds]
   );
 
