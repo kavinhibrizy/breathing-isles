@@ -159,6 +159,7 @@ interface AtlasV2State {
 
   workspaceTab: WorkspaceTab;
   showStartScreen: boolean;
+  dioramaFlightActive: boolean;
   storyActive: boolean;
   storyStep: number;
   searchPromptMode: boolean;
@@ -204,6 +205,7 @@ interface AtlasV2State {
   openStartScreen: () => void;
   dismissStartToExplore: () => void;
   startStoryTour: () => void;
+  completeDioramaFlight: () => void;
   setStoryStep: (step: number) => void;
   nextStoryStep: () => void;
   prevStoryStep: () => void;
@@ -322,6 +324,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
 
   workspaceTab: 'explore',
   showStartScreen: true,
+  dioramaFlightActive: false,
   storyActive: false,
   storyStep: 0,
   searchPromptMode: false,
@@ -533,6 +536,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
   openStartScreen: () =>
     set({
       showStartScreen: true,
+      dioramaFlightActive: false,
       storyActive: false,
       searchPromptMode: false,
       bivariateCellHover: null,
@@ -544,6 +548,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
   dismissStartToExplore: () =>
     set({
       showStartScreen: false,
+      dioramaFlightActive: false,
       storyActive: false,
       searchPromptMode: false,
       workspaceTab: 'explore',
@@ -552,6 +557,24 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
     }),
 
   startStoryTour: () => {
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      get().setStoryStep(0);
+      return;
+    }
+    set({
+      showStartScreen: true,
+      dioramaFlightActive: true,
+      storyActive: false,
+      selectedAreaIdx: null,
+      focusedLaIdx: null,
+    });
+  },
+
+  completeDioramaFlight: () => {
+    set({ dioramaFlightActive: false });
     get().setStoryStep(0);
   },
 
@@ -676,6 +699,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
 
   skipStoryTour: () => {
     set({
+      dioramaFlightActive: false,
       storyActive: false,
       showStartScreen: false,
       searchPromptMode: false,

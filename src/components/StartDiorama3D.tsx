@@ -487,10 +487,14 @@ function CameraRigAndStats({
   bounds,
   fogRef,
   isHidden,
+  flightActive,
+  onFlightComplete,
 }: {
   bounds: DemBounds;
   fogRef: React.RefObject<THREE.Fog | null>;
   isHidden: boolean;
+  flightActive: boolean;
+  onFlightComplete?: () => void;
 }) {
   const { size, camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
@@ -499,6 +503,12 @@ function CameraRigAndStats({
   const framesRef = useRef(0);
   const elapsedRef = useRef(0);
   const didInitialFitRef = useRef(false);
+  const flightTRef = useRef(0);
+  const flightDoneRef = useRef(false);
+  const flightStartPosRef = useRef(new THREE.Vector3());
+  const flightStartTargetRef = useRef(new THREE.Vector3());
+  const tmpPosRef = useRef(new THREE.Vector3());
+  const tmpTargetRef = useRef(new THREE.Vector3());
 
   const baseTarget = useMemo(
     () => new THREE.Vector3((bounds.minX + bounds.maxX) * 0.5, 0.06, (bounds.minZ + bounds.maxZ) * 0.5),
@@ -509,6 +519,20 @@ function CameraRigAndStats({
   const fitDist = useMemo(() => computeFitDistance(bounds, 35, aspect, POLAR_RAD), [bounds, aspect]);
 
   useEffect(() => {
+    if (flightActive) {
+      flightTRef.current = 0;
+      flightDoneRef.current = false;
+      flightStartPosRef.current.copy(camera.position);
+      if (controlsRef.current) {
+        flightStartTargetRef.current.copy(controlsRef.current.target);
+      } else {
+        flightStartTargetRef.current.copy(baseTarget);
+      }
+    }
+  }, [flightActive, camera, baseTarget]);
+
+  useEffect(() => {
+    if (flightActive) return;
     const cam = camera;
     const hDist = Math.sin(POLAR_RAD) * fitDist;
     const vDist = Math.cos(POLAR_RAD) * fitDist;
@@ -524,7 +548,7 @@ function CameraRigAndStats({
       fogRef.current.far = fitDist + 36;
     }
     didInitialFitRef.current = true;
-  }, [fitDist, baseTarget, camera, fogRef]);
+  }, [fitDist, baseTarget, camera, fogRef, flightActive]);
 
   useFrame((state, delta) => {
     if (isHidden) return;
@@ -537,6 +561,53 @@ function CameraRigAndStats({
       (window as unknown as { __DIORAMA_FPS__?: number }).__DIORAMA_FPS__ = fps;
       framesRef.current = 0;
       elapsedRef.current = 0;
+    }
+
+    if (flightActive && !flightDoneRef.current) {
+      // 3.2-second skippable tour opening sweep: south-east England -> Pennines/NI/Highlands -> top-down handover
+      flightTRef.current = Math.min(1, flightTRef.current + dt / 3.2);
+      const t = flightTRef.current;
+      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+      const p0 = flightStartPosRef.current;
+      const p1 = new THREE.Vector3(baseTarget.x + 3.8, 7.2, baseTarget.z + 10.2);
+      const p2 = new THREE.Vector3(baseTarget.x - 1.8, 9.6, baseTarget.z - 0.6);
+      const p3 = new THREE.Vector3(baseTarget.x, fitDist * 0.96, baseTarget.z + fitDist * 0.14);
+
+      const t0 = flightStartTargetRef.current;
+      const t1 = new THREE.Vector3(baseTarget.x + 1.2, 0.1, baseTarget.z + 2.8);
+      const t2 = new THREE.Vector3(baseTarget.x - 0.6, 0.1, baseTarget.z - 2.2);
+      const t3 = baseTarget.clone();
+
+      const pos = tmpPosRef.current;
+      const tgt = tmpTargetRef.current;
+      if (ease < 0.35) {
+        const s = ease / 0.35;
+        pos.lerpVectors(p0, p1, s);
+        tgt.lerpVectors(t0, t1, s);
+      } else if (ease < 0.72) {
+        const s = (ease - 0.35) / 0.37;
+        pos.lerpVectors(p1, p2, s);
+        tgt.lerpVectors(t1, t2, s);
+      } else {
+        const s = (ease - 0.72) / 0.28;
+        pos.lerpVectors(p2, p3, s);
+        tgt.lerpVectors(t2, t3, s);
+      }
+
+      state.camera.position.copy(pos);
+      if (controlsRef.current) {
+        controlsRef.current.target.copy(tgt);
+        controlsRef.current.update();
+      } else {
+        state.camera.lookAt(tgt);
+      }
+
+      if (t >= 1) {
+        flightDoneRef.current = true;
+        onFlightComplete?.();
+      }
+      return;
     }
 
     if (!draggingRef.current && controlsRef.current && didInitialFitRef.current) {
@@ -561,6 +632,7 @@ function CameraRigAndStats({
     <OrbitControls
       ref={controlsRef}
       makeDefault
+      enabled={!flightActive}
       enablePan={false}
       enableDamping
       dampingFactor={0.07}
@@ -585,10 +657,14 @@ export default function StartDiorama3D({
   dem,
   meta,
   isMobile,
+  flightActive = false,
+  onFlightComplete,
 }: {
   dem: DecodedDem;
   meta: DemMeta;
   isMobile: boolean;
+  flightActive?: boolean;
+  onFlightComplete?: () => void;
 }) {
   const [isHidden, setIsHidden] = useState(
     () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
@@ -654,7 +730,13 @@ export default function StartDiorama3D({
         <TerrainMesh dem={dem} meta={meta} isMobile={isMobile} />
         <OfficialOcean dem={dem} meta={meta} isMobile={isMobile} isHidden={isHidden} />
         <CityLabelDots visibleCities={visibleCities} onProject={handleProjectLabels} isHidden={isHidden} />
-        <CameraRigAndStats bounds={meta.ukBounds} fogRef={fogRef} isHidden={isHidden} />
+        <CameraRigAndStats
+          bounds={meta.ukBounds}
+          fogRef={fogRef}
+          isHidden={isHidden}
+          flightActive={flightActive}
+          onFlightComplete={onFlightComplete}
+        />
       </Canvas>
 
       {/* Screen-space projected city labels directly above each marker dot */}

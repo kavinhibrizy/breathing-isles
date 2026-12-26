@@ -30,10 +30,13 @@ export default function HomePage() {
   const error = useAtlasV2Store((s) => s.error);
   const workspaceTab = useAtlasV2Store((s) => s.workspaceTab);
   const showStartScreen = useAtlasV2Store((s) => s.showStartScreen);
+  const dioramaFlightActive = useAtlasV2Store((s) => s.dioramaFlightActive);
   const storyActive = useAtlasV2Store((s) => s.storyActive);
   const storyStep = useAtlasV2Store((s) => s.storyStep);
   const setWorkspaceTab = useAtlasV2Store((s) => s.setWorkspaceTab);
   const openStartScreen = useAtlasV2Store((s) => s.openStartScreen);
+  const completeDioramaFlight = useAtlasV2Store((s) => s.completeDioramaFlight);
+  const skipStoryTour = useAtlasV2Store((s) => s.skipStoryTour);
   const selectedAreaIdx = useAtlasV2Store((s) => s.selectedAreaIdx);
   const searchResetNonce = useAtlasV2Store((s) => s.searchResetNonce);
   const names = useAtlasV2Store((s) => s.names);
@@ -45,6 +48,17 @@ export default function HomePage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!dioramaFlightActive) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        completeDioramaFlight();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dioramaFlightActive, completeDioramaFlight]);
 
   const selectedLabel =
     selectedAreaIdx !== null && names && meta
@@ -119,7 +133,10 @@ export default function HomePage() {
           }
         >
           {showStartScreen && selectedAreaIdx === null ? (
-            <StartDioramaHost />
+            <StartDioramaHost
+              flightActive={dioramaFlightActive}
+              onFlightComplete={completeDioramaFlight}
+            />
           ) : (
             <>
               <V2Map />
@@ -213,6 +230,35 @@ export default function HomePage() {
           <div className="quiet-scroll min-h-0 flex-1 overflow-y-auto">
             {selectedAreaIdx !== null ? (
               <AreaCard />
+            ) : dioramaFlightActive ? (
+              <div className="flex h-full flex-col justify-between space-y-4 p-5 sm:p-6">
+                <div className="space-y-3">
+                  <span className="text-xs font-semibold text-action">Tour opening</span>
+                  <h2 className="font-display text-2xl font-normal leading-snug text-ink sm:text-[26px]">
+                    From physical terrain to local decisions
+                  </h2>
+                  <p className="text-sm leading-relaxed text-ink">
+                    Flying north from southern England over the Pennines, Northern Ireland and the
+                    Scottish Highlands before opening the 46,426 small-area map.
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-line pt-4">
+                  <button
+                    type="button"
+                    onClick={skipStoryTour}
+                    className="rounded border border-line bg-panel px-3 py-2 text-xs font-medium text-muted hover:border-ink/40 hover:text-ink"
+                  >
+                    Skip tour
+                  </button>
+                  <button
+                    type="button"
+                    onClick={completeDioramaFlight}
+                    className="rounded border border-action bg-action px-4 py-2 text-xs font-semibold text-white hover:bg-action/90"
+                  >
+                    Skip flight
+                  </button>
+                </div>
+              </div>
             ) : showStartScreen ? (
               <StartScreen />
             ) : storyActive ? (

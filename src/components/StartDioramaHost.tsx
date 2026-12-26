@@ -38,7 +38,13 @@ class DioramaErrorBoundary extends Component<
   }
 }
 
-export default function StartDioramaHost() {
+export default function StartDioramaHost({
+  flightActive = false,
+  onFlightComplete,
+}: {
+  flightActive?: boolean;
+  onFlightComplete?: () => void;
+} = {}) {
   const [demData, setDemData] = useState<{ dem: DecodedDem; meta: DemMeta } | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [allow3D, setAllow3D] = useState(false);
@@ -85,6 +91,12 @@ export default function StartDioramaHost() {
     };
   }, []);
 
+  useEffect(() => {
+    if (flightActive && useStaticFallback && onFlightComplete) {
+      onFlightComplete();
+    }
+  }, [flightActive, useStaticFallback, onFlightComplete]);
+
   if (loadErr) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-[#E8F0F4] p-4 text-xs text-muted">
@@ -104,7 +116,13 @@ export default function StartDioramaHost() {
           <StartDioramaFallback dem={demData.dem} meta={demData.meta} />
         ) : (
           <DioramaErrorBoundary fallback={<StartDioramaFallback dem={demData.dem} meta={demData.meta} />}>
-            <LazyDiorama3D dem={demData.dem} meta={demData.meta} isMobile={isMobile} />
+            <LazyDiorama3D
+              dem={demData.dem}
+              meta={demData.meta}
+              isMobile={isMobile}
+              flightActive={flightActive}
+              onFlightComplete={onFlightComplete}
+            />
           </DioramaErrorBoundary>
         )}
       </div>
