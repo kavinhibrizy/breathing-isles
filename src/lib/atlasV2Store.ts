@@ -50,13 +50,13 @@ export const COBENS_GROUPS: Array<{
   {
     group: 'Health',
     keys: ['physical_activity', 'diet_change'],
-    noConditionNote: 'Gains only — no baseline condition data',
+    noConditionNote: 'Benefits only — no baseline condition data',
   },
   { group: 'Home', keys: ['excess_cold', 'dampness'] },
   {
     group: 'Travel',
     keys: ['hassle_costs', 'congestion', 'road_safety', 'road_repairs'],
-    noConditionNote: 'Gains or costs only — no baseline condition data',
+    noConditionNote: 'Benefits or costs only — no baseline condition data',
   },
   { group: 'Environment', keys: ['air_quality', 'noise'] },
 ];
@@ -153,6 +153,9 @@ interface AtlasV2State {
   codeToIndex: Map<string, number>;
 
   workspaceTab: WorkspaceTab;
+  showStartScreen: boolean;
+  searchPromptMode: boolean;
+  searchFocusNonce: number;
 
   // Explore tab
   layerDomain: LayerDomain;
@@ -166,6 +169,7 @@ interface AtlasV2State {
   combineLayerA: LayerRef;
   combineLayerB: LayerRef;
   bivariateCellFilter: number | null;
+  bivariateCellHover: number | null;
   combineResult: CombineResult | null;
 
   // Priority finder tab (England only)
@@ -185,6 +189,11 @@ interface AtlasV2State {
 
   loadData: () => Promise<void>;
   setWorkspaceTab: (tab: WorkspaceTab) => void;
+  openStartScreen: () => void;
+  dismissStartToExplore: () => void;
+  startQuestionPollutedNoisy: () => void;
+  startQuestionColdHomes: () => void;
+  startQuestionMyPlace: () => void;
 
   // Explore actions
   setLayerDomain: (domain: LayerDomain) => void;
@@ -199,6 +208,7 @@ interface AtlasV2State {
   setCombineLayerB: (ref: LayerRef) => void;
   applyCombinePreset: (presetId: CombinePresetSpec['id']) => void;
   setBivariateCellFilter: (cell: number | null) => void;
+  setBivariateCellHover: (cell: number | null) => void;
 
   // Priority Finder actions
   setPriorityIssue: (issueId: PriorityIssueId) => void;
@@ -282,6 +292,9 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
   codeToIndex: new Map(),
 
   workspaceTab: 'explore',
+  showStartScreen: true,
+  searchPromptMode: false,
+  searchFocusNonce: 0,
 
   layerDomain: 'cobens',
   activeCobensKey: 'sum',
@@ -293,6 +306,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
   combineLayerA: INITIAL_LAYER_A,
   combineLayerB: INITIAL_LAYER_B,
   bivariateCellFilter: null,
+  bivariateCellHover: null,
   combineResult: null,
 
   priorityIssue: 'cold_homes',
@@ -456,6 +470,9 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
 
       return {
         workspaceTab: tab,
+        showStartScreen: false,
+        searchPromptMode: false,
+        bivariateCellHover: null,
         selectedAreaIdx: null,
         searchResetNonce: state.selectedAreaIdx !== null ? state.searchResetNonce + 1 : state.searchResetNonce,
         flyRequest: wantsEnglandBounds
@@ -465,6 +482,65 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
             : state.flyRequest,
       };
     }),
+
+  openStartScreen: () =>
+    set({
+      showStartScreen: true,
+      searchPromptMode: false,
+      bivariateCellHover: null,
+      selectedAreaIdx: null,
+      focusedLaIdx: null,
+      flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS },
+    }),
+
+  dismissStartToExplore: () =>
+    set({
+      showStartScreen: false,
+      searchPromptMode: false,
+      workspaceTab: 'explore',
+      layerDomain: 'cobens',
+      flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS },
+    }),
+
+  startQuestionPollutedNoisy: () => {
+    const state = get();
+    state.applyCombinePreset('polluted_noisy');
+    set({
+      showStartScreen: false,
+      searchPromptMode: false,
+      workspaceTab: 'combine',
+      selectedAreaIdx: null,
+      focusedLaIdx: null,
+      bivariateCellHover: null,
+      flyRequest: { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS },
+    });
+  },
+
+  startQuestionColdHomes: () => {
+    const state = get();
+    state.setPriorityIssue('cold_homes');
+    set({
+      showStartScreen: false,
+      searchPromptMode: false,
+      workspaceTab: 'priority',
+      selectedAreaIdx: null,
+      focusedLaIdx: null,
+      bivariateCellHover: null,
+      flyRequest: { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS },
+    });
+  },
+
+  startQuestionMyPlace: () =>
+    set((state) => ({
+      showStartScreen: false,
+      searchPromptMode: true,
+      searchFocusNonce: state.searchFocusNonce + 1,
+      workspaceTab: 'explore',
+      selectedAreaIdx: null,
+      focusedLaIdx: null,
+      bivariateCellHover: null,
+      flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS },
+    })),
 
   setLayerDomain: (layerDomain) =>
     set((state) => ({
@@ -643,6 +719,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
     }),
 
   setBivariateCellFilter: (bivariateCellFilter) => set({ bivariateCellFilter }),
+  setBivariateCellHover: (bivariateCellHover) => set({ bivariateCellHover }),
 
   setPriorityIssue: (issueId) =>
     set((state) => {
@@ -728,6 +805,9 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
     const lat = state.areaLonLat[idx * 2 + 1];
     set({
       selectedAreaIdx: idx,
+      showStartScreen: false,
+      searchPromptMode: false,
+      bivariateCellHover: null,
       focusedLaIdx: state.decodedAreas?.laIdx[idx] ?? null,
       flyRequest: fly ? { id: flySeq++, center: [lon, lat], zoom: 11.4 } : state.flyRequest,
     });
@@ -756,6 +836,8 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
     set({
       focusedLaIdx: laIdx,
       selectedAreaIdx: null,
+      showStartScreen: false,
+      searchPromptMode: false,
       flyRequest: {
         id: flySeq++,
         bounds: [minLon - pad, minLat - pad, maxLon + pad, maxLat + pad],
@@ -852,7 +934,8 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       if (cell === 255) {
         return { color: CONDITION_THIRD_COLORS.noData, opacity: 0.85 };
       }
-      const dimmed = state.bivariateCellFilter !== null && state.bivariateCellFilter !== cell;
+      const focusCell = state.bivariateCellHover ?? state.bivariateCellFilter;
+      const dimmed = focusCell !== null && focusCell !== cell;
       return {
         color: BIVARIATE_COLORS[cell],
         opacity: dimmed ? 0.14 : 0.92,

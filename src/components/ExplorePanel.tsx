@@ -32,6 +32,7 @@ export default function ExplorePanel() {
   const activeConditionKey = useAtlasV2Store((s) => s.activeConditionKey);
   const incomeFilter = useAtlasV2Store((s) => s.incomeFilter);
   const focusedLaIdx = useAtlasV2Store((s) => s.focusedLaIdx);
+  const searchPromptMode = useAtlasV2Store((s) => s.searchPromptMode);
 
   const setLayerDomain = useAtlasV2Store((s) => s.setLayerDomain);
   const setActiveCobensKey = useAtlasV2Store((s) => s.setActiveCobensKey);
@@ -73,6 +74,15 @@ export default function ExplorePanel() {
 
   return (
     <div className="space-y-5 p-4 md:p-5">
+      {searchPromptMode && (
+        <div className="rounded border border-action/40 bg-action-soft/60 px-3 py-2.5 text-xs text-ink">
+          <div className="font-semibold text-ink">Find what can be done where you live</div>
+          <p className="mt-0.5 text-muted">
+            Use the search bar above to type a place name, council, or area code — or click any
+            neighbourhood on the map.
+          </p>
+        </div>
+      )}
       {/* Focused council banner when searching a local authority */}
       {focusedLa && (
         <div className="flex items-center justify-between gap-2 rounded border border-action/30 bg-action-soft px-3 py-2 text-xs text-ink">
@@ -126,7 +136,7 @@ export default function ExplorePanel() {
         <div className="space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted">
-              Modelled gains &amp; costs (UK, 2025–2050)
+              Modelled benefits &amp; costs (UK, 2025–2050)
             </span>
             <div className="inline-flex rounded border border-line bg-ground p-0.5 text-[11px]">
               <button
@@ -183,8 +193,8 @@ export default function ExplorePanel() {
               </div>
               {grp.group === 'Home' && (
                 <p className="text-[11px] text-muted">
-                  Excess heat is left off the map buttons: modelled heat gains stay near £0 per person
-                  everywhere, and no open England-wide small-area heat dataset exists.
+                  Excess heat is left off the map buttons: modelled heat benefits stay near £0 per
+                  person everywhere, and no open England-wide small-area heat dataset exists.
                 </p>
               )}
             </div>
@@ -313,11 +323,11 @@ export default function ExplorePanel() {
             {showCaveat && (
               <div className="mt-2.5 space-y-1 border-t border-line pt-2 text-[11px] text-muted">
                 <p>
-                  Estimated scenario gains and costs under the Climate Change Committee Seventh Carbon
-                  Budget pathway, not measured outcomes.
+                  Estimated scenario benefits and costs under the Climate Change Committee Seventh
+                  Carbon Budget pathway, not measured outcomes.
                 </p>
                 <p>
-                  Physical activity and travel layers carry gains or costs only because no single
+                  Physical activity and travel layers carry benefits or costs only because no single
                   national condition dataset is paired to them.
                 </p>
               </div>
@@ -361,7 +371,9 @@ export default function ExplorePanel() {
                 </dd>
               </div>
             </dl>
-            <p className="mt-2 text-[11px] text-muted">{activeCondMeta.caveat}</p>
+            <p className="mt-2 text-[11px] text-muted">
+              {activeCondMeta.caveat.replace(/cut-off/gi, 'level')}
+            </p>
             {showCaveat && (
               <div className="mt-2 space-y-1 border-t border-line pt-2 text-[11px] text-ink">
                 <p>{activeCondMeta.plainDefinition}</p>

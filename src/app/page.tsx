@@ -11,6 +11,7 @@ import CombinePanel from '../components/CombinePanel';
 import PriorityPanel from '../components/PriorityPanel';
 import AreaCard from '../components/AreaCard';
 import AboutModal from '../components/AboutModal';
+import StartScreen from '../components/StartScreen';
 
 const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'explore', label: 'Explore' },
@@ -23,7 +24,9 @@ export default function HomePage() {
   const ready = useAtlasV2Store((s) => s.ready);
   const error = useAtlasV2Store((s) => s.error);
   const workspaceTab = useAtlasV2Store((s) => s.workspaceTab);
+  const showStartScreen = useAtlasV2Store((s) => s.showStartScreen);
   const setWorkspaceTab = useAtlasV2Store((s) => s.setWorkspaceTab);
+  const openStartScreen = useAtlasV2Store((s) => s.openStartScreen);
   const selectedAreaIdx = useAtlasV2Store((s) => s.selectedAreaIdx);
   const searchResetNonce = useAtlasV2Store((s) => s.searchResetNonce);
   const names = useAtlasV2Store((s) => s.names);
@@ -46,9 +49,15 @@ export default function HomePage() {
       {/* Top Editorial Header */}
       <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-4 py-2.5 md:flex-nowrap md:px-5">
         <div className="flex items-baseline gap-2.5">
-          <h1 className="font-display text-xl font-normal tracking-tight text-ink md:text-[22px]">
-            The Breathing Isles
-          </h1>
+          <button
+            type="button"
+            onClick={openStartScreen}
+            className="text-left focus:outline-none focus:underline"
+          >
+            <h1 className="font-display text-xl font-normal tracking-tight text-ink md:text-[22px]">
+              The Breathing Isles
+            </h1>
+          </button>
           <span className="hidden text-xs text-muted lg:inline">
             UK &amp; England Climate Action Decision Atlas
           </span>
@@ -59,6 +68,15 @@ export default function HomePage() {
         </div>
 
         <div className="order-2 flex items-center gap-2 md:order-3">
+          {!showStartScreen && (
+            <button
+              type="button"
+              onClick={openStartScreen}
+              className="rounded border border-line bg-panel px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-ground"
+            >
+              Questions
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setAboutOpen(true)}
@@ -80,7 +98,11 @@ export default function HomePage() {
         {/* Map Region */}
         <section
           className={`relative min-h-0 w-full transition-all duration-200 md:h-full md:flex-1 ${
-            mobileSheetExpanded ? 'h-[30%]' : 'h-[48%]'
+            showStartScreen && selectedAreaIdx === null
+              ? 'h-[40%]'
+              : mobileSheetExpanded
+                ? 'h-[30%]'
+                : 'h-[48%]'
           }`}
           aria-label="Interactive choropleth map"
         >
@@ -95,36 +117,44 @@ export default function HomePage() {
         {/* Right Side Panel (Desktop) / Bottom Sheet (Mobile) */}
         <aside
           className={`flex min-h-0 w-full flex-col border-t border-line bg-panel md:h-full md:w-[420px] md:shrink-0 md:border-l md:border-t-0 lg:w-[445px] ${
-            mobileSheetExpanded ? 'h-[70%]' : 'h-[52%]'
+            showStartScreen && selectedAreaIdx === null
+              ? 'h-[60%]'
+              : mobileSheetExpanded
+                ? 'h-[70%]'
+                : 'h-[52%]'
           }`}
           aria-label={
             selectedAreaIdx !== null
               ? 'Selected neighbourhood details'
-              : `${workspaceTab} workspace`
+              : showStartScreen
+                ? 'Starting questions'
+                : `${workspaceTab} workspace`
           }
         >
           {/* Mobile sheet expand/collapse bar */}
-          <div className="flex shrink-0 items-center justify-between border-b border-line bg-panel px-4 py-1.5 md:hidden">
-            <span className="truncate text-xs font-semibold text-ink">
-              {selectedLabel
-                ? `Area card · ${selectedLabel}`
-                : workspaceTab === 'explore'
-                  ? 'Explore layers'
-                  : workspaceTab === 'combine'
-                    ? 'Combine two layers'
-                    : 'Priority finder'}
-            </span>
-            <button
-              type="button"
-              onClick={() => setMobileSheetExpanded(!mobileSheetExpanded)}
-              className="rounded border border-line px-2 py-0.5 text-[11px] font-medium text-action"
-            >
-              {mobileSheetExpanded ? 'Show more map' : 'Expand panel'}
-            </button>
-          </div>
+          {!(showStartScreen && selectedAreaIdx === null) && (
+            <div className="flex shrink-0 items-center justify-between border-b border-line bg-panel px-4 py-1.5 md:hidden">
+              <span className="truncate text-xs font-semibold text-ink">
+                {selectedLabel
+                  ? `Area card · ${selectedLabel}`
+                  : workspaceTab === 'explore'
+                    ? 'Explore layers'
+                    : workspaceTab === 'combine'
+                      ? 'Combine two layers'
+                      : 'Priority finder'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileSheetExpanded(!mobileSheetExpanded)}
+                className="rounded border border-line px-2 py-0.5 text-[11px] font-medium text-action"
+              >
+                {mobileSheetExpanded ? 'Show more map' : 'Expand panel'}
+              </button>
+            </div>
+          )}
 
-          {/* Three Workspace Tabs (Explore | Combine | Priority), one task visible at a time */}
-          {selectedAreaIdx === null && (
+          {/* Three Workspace Tabs (Explore | Combine | Priority), visible once a path starts */}
+          {selectedAreaIdx === null && !showStartScreen && (
             <nav
               role="tablist"
               aria-label="Atlas workspace mode"
@@ -155,6 +185,8 @@ export default function HomePage() {
           <div className="quiet-scroll min-h-0 flex-1 overflow-y-auto">
             {selectedAreaIdx !== null ? (
               <AreaCard />
+            ) : showStartScreen ? (
+              <StartScreen />
             ) : workspaceTab === 'explore' ? (
               <ExplorePanel />
             ) : workspaceTab === 'combine' ? (

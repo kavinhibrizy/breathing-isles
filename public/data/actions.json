@@ -10,7 +10,7 @@
       "lastChecked": "2026-12-26",
       "trigger": {
         "scope": "England",
-        "summary": "Fuel poverty in highest third (>= 11.0%) and Excess cold + Dampness gain in highest third (>= £183 per person)"
+        "summary": "Fuel poverty in highest third (>= 11.0%) and Excess cold + Dampness benefit in highest third (>= £183 per person)"
       },
       "whoCanAct": "Local authorities in England (with eligible private homeowners and private landlords)",
       "action": "Target eligible low-income, privately owned (owner-occupied or privately rented) EPC D–G homes for tailored energy-performance upgrades—such as insulation, solar panels, or an air source heat pump where suitable—funded through Warm Homes: Local Grant.",
@@ -26,7 +26,7 @@
       "lastChecked": "2026-12-26",
       "trigger": {
         "scope": "England",
-        "summary": "Fuel poverty in highest third (>= 11.0%) while modelled Excess cold + Dampness gain stays below £183 per person"
+        "summary": "Fuel poverty in highest third (>= 11.0%) while modelled Excess cold + Dampness benefit stays below £183 per person"
       },
       "whoCanAct": "Local councils (Crisis and Resilience Fund), energy suppliers, Citizens Advice",
       "action": "Pair targeted home-efficiency checks with immediate bill and income support routes—the Warm Home Discount Scheme (£150 off electricity bills for eligible low-income households), local council Crisis and Resilience Fund help, Cold Weather Payments, prepayment supplier credit or fuel vouchers, and Citizens Advice bill support guidance.",
@@ -42,7 +42,7 @@
       "lastChecked": "2026-12-26",
       "trigger": {
         "scope": "England",
-        "summary": "Background PM2.5 (>= 7.4 µg/m³) or NO2 (>= 11.2 µg/m³) in highest third and Air quality gain >= £723 per person"
+        "summary": "Background PM2.5 (>= 7.4 µg/m³) or NO2 (>= 11.2 µg/m³) in highest third and Air quality benefit >= £723 per person"
       },
       "whoCanAct": "Lower-tier and unitary local authorities and local transport authorities in England",
       "action": "Use Local Air Quality Management duties and Air Quality Action Plans to reduce local NO2 and PM2.5 sources through smoke control areas and cleaner domestic fuels, traffic-timing management, Clean Air Zones where warranted, and boosting active travel and public transport.",
@@ -58,7 +58,7 @@
       "lastChecked": "2026-12-26",
       "trigger": {
         "scope": "England",
-        "summary": "Residents exposed >= 55 dB Lden transport noise in highest third (>= 41%) and Noise gain >= £670 per person"
+        "summary": "Residents exposed >= 55 dB Lden transport noise in highest third (>= 41%) and Noise benefit >= £670 per person"
       },
       "whoCanAct": "Defra, local transport and environmental health authorities, major road and railway authorities in England",
       "action": "Apply road, railway, and large-urban-area Noise Action Plans to manage environmental transport noise exposure and protect quiet urban areas where noise quality is good.",
@@ -74,7 +74,7 @@
       "lastChecked": "2026-12-26",
       "trigger": {
         "scope": "England",
-        "summary": "High modelled Physical activity gain (above national typical £1,234 per person; gains-only model with no condition baseline)"
+        "summary": "High modelled Physical activity benefit (above national typical £1,234 per person; benefit-only model with no condition baseline)"
       },
       "whoCanAct": "English local transport authorities and Active Travel England",
       "action": "Develop and construct inclusive walking, wheeling, and cycling facilities alongside community engagement, school programmes, training, and promotion through Active Travel England capability and Consolidated Active Travel Fund grants.",

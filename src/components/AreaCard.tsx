@@ -18,7 +18,7 @@ import {
   formatMillionsPerArea,
   incomeDecilePlainLabel,
 } from '../lib/formatters';
-import { matchActionsForArea } from '../lib/v2Analysis';
+import { computeAreaQuickSummary, matchActionsForArea } from '../lib/v2Analysis';
 
 export default function AreaCard() {
   const meta = useAtlasV2Store((s) => s.meta);
@@ -87,7 +87,7 @@ export default function AreaCard() {
       {
         key: 'noise_55db',
         val: decodedCond.noise55Pct[idx],
-        noteTag: '55 dB cut-off · transport noise only',
+        noteTag: '55 dB level · transport noise only',
       },
       { key: 'pm25', val: decodedCond.pm25[idx] },
       { key: 'no2', val: decodedCond.no2[idx] },
@@ -106,7 +106,7 @@ export default function AreaCard() {
         max: col.max,
         verdict: describeConditionThird(item.val, col.p33, col.topThirdCutoff),
         definition: col.plainDefinition,
-        caveat: col.caveat,
+        caveat: col.caveat.replace(/cut-off/gi, 'threshold'),
         noteTag: item.noteTag,
       });
     }
@@ -162,7 +162,7 @@ export default function AreaCard() {
         key === 'congestion' ||
         key === 'road_safety' ||
         key === 'road_repairs'
-          ? 'Modelled gain/cost only (no baseline condition data)'
+          ? 'Modelled benefit or cost only (no baseline condition data)'
           : undefined,
     };
   });
@@ -187,6 +187,20 @@ export default function AreaCard() {
     condMeta,
     columnCache
   );
+  const quickSummary = computeAreaQuickSummary({
+    isEngland,
+    hasCobensData,
+    netPerPersonTrue,
+    condRows: condRows.map((r) => ({
+      key: r.key,
+      label: r.label,
+      value: r.value,
+      median: r.median,
+      verdict: r.verdict,
+    })),
+    actFirstIssues,
+    matchedActions,
+  });
   const backTabLabel =
     workspaceTab === 'combine' ? 'Combine' : workspaceTab === 'priority' ? 'Priority' : 'Explore';
 
@@ -199,12 +213,12 @@ export default function AreaCard() {
           onClick={() => selectArea(null)}
           className="text-xs font-medium text-action hover:underline"
         >
-          ← Back to {backTabLabel}
+          Back to {backTabLabel}
         </button>
         <span className="tabular-nums text-xs text-muted">{code}</span>
       </div>
 
-      {/* Area Title & Context Header */}
+      {/* Area Title & Two-Line Summary Lead */}
       <div className="border-b border-line pb-4">
         <h2 className="font-display text-2xl font-normal leading-tight text-ink">{areaName}</h2>
         <div className="mt-1 text-xs text-muted">
@@ -212,8 +226,20 @@ export default function AreaCard() {
           <span className="tabular-nums">{pop.toLocaleString('en-GB')}</span> residents (2021)
         </div>
 
+        {/* Two-line plain summary: biggest issue + first option to consider */}
+        <div className="mt-3 space-y-2 rounded border border-ink/20 bg-ground p-3 text-xs leading-relaxed">
+          <p className="text-ink">
+            <span className="font-semibold">Biggest issue here: </span>
+            {quickSummary.issueLine}
+          </p>
+          <p className="text-ink">
+            <span className="font-semibold">First option to consider: </span>
+            {quickSummary.optionLine}
+          </p>
+        </div>
+
         {/* Deprivation context line per Decision #3 */}
-        <div className="mt-3 rounded border border-line bg-ground px-3 py-2 text-xs">
+        <div className="mt-2.5 rounded border border-line bg-panel px-3 py-2 text-xs">
           {isEngland ? (
             <>
               <div className="flex items-baseline justify-between gap-2">
@@ -248,7 +274,7 @@ export default function AreaCard() {
         {actFirstIssues.length > 0 && (
           <div className="mt-2.5 rounded border border-action/30 bg-action-soft px-3 py-2 text-xs text-ink">
             <span className="font-semibold text-action">Act first match: </span>
-            {actFirstIssues.join(', ')} (both current pressure and modelled gain sit in England&apos;s
+            {actFirstIssues.join(', ')} (both current pressure and modelled benefit sit in England&apos;s
             highest third).
           </div>
         )}
@@ -257,7 +283,7 @@ export default function AreaCard() {
       {/* SECTION 1: CURRENT CONDITIONS */}
       <section aria-labelledby="area-conditions-heading" className="space-y-3">
         <div className="flex items-baseline justify-between">
-          <h3 id="area-conditions-heading" className="text-xs font-semibold uppercase tracking-wide text-muted">
+          <h3 id="area-conditions-heading" className="text-xs font-semibold text-ink">
             Current conditions
           </h3>
           {isEngland && <span className="text-[11px] text-muted">Compared with England</span>}
@@ -268,7 +294,7 @@ export default function AreaCard() {
             <div className="font-semibold text-ink">Condition data not yet added</div>
             <p className="mt-1">
               Current condition baselines currently cover England only. All modelled 2025–2050 climate
-              gains and costs for this area appear below.
+              benefits and costs for this area appear below.
             </p>
           </div>
         ) : (
@@ -367,7 +393,7 @@ export default function AreaCard() {
       {/* SECTION 2: MODELLED 2025-2050 GAINS & COSTS */}
       <section aria-labelledby="area-cobens-heading" className="space-y-3 border-t border-line pt-4">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 id="area-cobens-heading" className="text-xs font-semibold uppercase tracking-wide text-muted">
+          <h3 id="area-cobens-heading" className="text-xs font-semibold text-ink">
             Modelled 2025–2050 impacts (£ per person)
           </h3>
           <span className="text-[11px] text-muted">Not current conditions</span>
@@ -463,7 +489,7 @@ export default function AreaCard() {
       {/* SECTION 3: OPTIONS TO CONSIDER (only when verified actions.json trigger is met) */}
       <section aria-labelledby="area-actions-heading" className="space-y-2.5 border-t border-line pt-4">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 id="area-actions-heading" className="text-xs font-semibold uppercase tracking-wide text-muted">
+          <h3 id="area-actions-heading" className="text-xs font-semibold text-ink">
             Options to consider
           </h3>
           {actionsData && (

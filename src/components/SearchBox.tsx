@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAtlasV2Store, type SearchHit } from '../lib/atlasV2Store';
 
 export default function SearchBox() {
   const ready = useAtlasV2Store((s) => s.ready);
+  const searchFocusNonce = useAtlasV2Store((s) => s.searchFocusNonce);
   const searchPlaces = useAtlasV2Store((s) => s.searchPlaces);
   const selectArea = useAtlasV2Store((s) => s.selectArea);
   const selectLocalAuthority = useAtlasV2Store((s) => s.selectLocalAuthority);
@@ -15,6 +16,12 @@ export default function SearchBox() {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
+
+  useEffect(() => {
+    if (searchFocusNonce > 0 && ready) {
+      inputRef.current?.focus();
+    }
+  }, [searchFocusNonce, ready]);
 
   const results = useMemo(() => {
     if (!ready || query.trim().length < 2) return [];

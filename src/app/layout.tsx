@@ -18,7 +18,7 @@ const sansFont = Public_Sans({
 export const metadata: Metadata = {
   title: 'The Breathing Isles — UK & England Climate Action Atlas',
   description:
-    'Interactive decision atlas combining current local conditions in England with modelled 2025–2050 UK climate action gains and costs.',
+    'Interactive decision atlas combining current local conditions in England with modelled 2025–2050 UK climate action benefits and costs.',
 };
 
 export default function RootLayout({

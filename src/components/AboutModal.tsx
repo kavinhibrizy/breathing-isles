@@ -78,7 +78,7 @@ export default function AboutModal() {
               {condMeta?.columns.map((col) => (
                 <li key={col.key}>
                   <span className="font-medium text-ink">{col.label}</span> ({col.sourceYear}):{' '}
-                  {col.sourceName} ({col.licence}). {col.caveat}
+                  {col.sourceName} ({col.licence}). {col.caveat.replace(/cut-off/gi, 'threshold')}
                 </li>
               ))}
             </ul>

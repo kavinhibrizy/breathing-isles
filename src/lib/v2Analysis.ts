@@ -97,6 +97,16 @@ export const BIVARIATE_COLORS: readonly string[] = [
   '#162938', // (2,2) Both high -> maritime ink
 ];
 
+import {
+  formatCobensValue,
+  formatConditionThreshold,
+  formatConditionValue,
+  formatGbpPerPerson,
+  formatLayerRefInfo,
+  formatResidentsCount,
+  formatTotalBillionsOrMillions,
+} from './formatters';
+
 export const PRIORITY_GROUP_DEFS: Array<{
   id: PriorityGroupId;
   code: number;
@@ -109,28 +119,32 @@ export const PRIORITY_GROUP_DEFS: Array<{
     code: 0,
     label: 'Act first',
     color: '#0B6E69',
-    description: 'High current problem and high modelled climate gain — strong candidate for early local action.',
+    description:
+      'High current problem and high modelled climate benefit — strong candidate for early local action.',
   },
   {
     id: 'needs_other',
     code: 1,
     label: 'Needs other measures',
     color: '#C25A28',
-    description: 'High current problem but smaller modelled climate gain — likely needs direct support or other policies too.',
+    description:
+      'High current problem but smaller modelled climate benefit — likely needs direct support or other policies too.',
   },
   {
     id: 'opportunity',
     code: 2,
     label: 'Opportunity',
     color: '#72B8B2',
-    description: 'Lower current pressure today but large modelled climate gain available through 2050.',
+    description:
+      'Lower current pressure today but large modelled climate benefit available through 2050.',
   },
   {
     id: 'monitor',
     code: 3,
     label: 'Monitor',
     color: '#DCE2DC',
-    description: 'Lower current pressure and smaller modelled gain — keep under routine observation.',
+    description:
+      'Lower current pressure and smaller modelled benefit — keep under routine observation.',
   },
 ];
 
@@ -619,4 +633,412 @@ export function matchActionsForArea(
         return false;
     }
   });
+}
+
+export interface BivariateCellSummary {
+  title: string;
+  sentence: string;
+}
+
+function thirdPhrase(thirdIdx: number): string {
+  if (thirdIdx === 2) return 'highest third';
+  if (thirdIdx === 1) return 'middle third';
+  return 'lowest third';
+}
+
+export function describeBivariateCell(
+  cellIdx: number,
+  biv: CombineBivariateResult,
+  meta: AreasMeta | null,
+  condMeta: ConditionsMeta | null
+): BivariateCellSummary {
+  const infoA = formatLayerRefInfo(biv.layerA, meta, condMeta);
+  const infoB = formatLayerRefInfo(biv.layerB, meta, condMeta);
+  const colA = cellIdx % 3;
+  const rowB = Math.floor(cellIdx / 3);
+  const countStr = biv.cellAreas[cellIdx].toLocaleString('en-GB');
+  const scopePlace = biv.scope === 'england' ? 'in England' : 'across the UK';
+
+  const isPollutedNoisy =
+    (biv.layerA.kind === 'condition' &&
+      biv.layerA.key === 'pm25' &&
+      biv.layerB.kind === 'condition' &&
+      biv.layerB.key === 'noise_55db') ||
+    (biv.layerA.kind === 'condition' &&
+      biv.layerA.key === 'noise_55db' &&
+      biv.layerB.kind === 'condition' &&
+      biv.layerB.key === 'pm25');
+
+  if (cellIdx === 8) {
+    return {
+      title: 'Both high',
+      sentence: isPollutedNoisy
+        ? `${countStr} neighbourhoods in England are both noisy and polluted.`
+        : `${countStr} neighbourhoods ${scopePlace} sit in the highest third for both ${infoA.shortLabel} and ${infoB.shortLabel}.`,
+    };
+  }
+  if (cellIdx === 2) {
+    return {
+      title: `Only ${infoA.shortLabel} high`,
+      sentence: `${countStr} neighbourhoods ${scopePlace} sit in the highest third for ${infoA.shortLabel} and lowest third for ${infoB.shortLabel}.`,
+    };
+  }
+  if (cellIdx === 6) {
+    return {
+      title: `Only ${infoB.shortLabel} high`,
+      sentence: `${countStr} neighbourhoods ${scopePlace} sit in the highest third for ${infoB.shortLabel} and lowest third for ${infoA.shortLabel}.`,
+    };
+  }
+  if (cellIdx === 0) {
+    return {
+      title: 'Both lowest',
+      sentence: `${countStr} neighbourhoods ${scopePlace} sit in the lowest third for both ${infoA.shortLabel} and ${infoB.shortLabel}.`,
+    };
+  }
+  return {
+    title: `${infoA.shortLabel} (${thirdPhrase(colA)}) · ${infoB.shortLabel} (${thirdPhrase(rowB)})`,
+    sentence: `${countStr} neighbourhoods ${scopePlace} have ${thirdPhrase(colA)} ${infoA.shortLabel} and ${thirdPhrase(rowB)} ${infoB.shortLabel}.`,
+  };
+}
+
+export interface TopAreaEntry {
+  idx: number;
+  code: string;
+  name: string;
+  laName: string;
+  primaryText: string;
+  secondaryText: string;
+}
+
+function formatLayerPointValue(
+  ref: LayerRef,
+  val: number,
+  unit: CobensUnitMode
+): string {
+  if (ref.kind === 'condition') {
+    return formatConditionValue(val, ref.key);
+  }
+  return unit === 'per_person'
+    ? `${formatGbpPerPerson(val)}/person`
+    : formatTotalBillionsOrMillions(val);
+}
+
+export function getTop10CombineCellAreas(
+  biv: CombineBivariateResult,
+  decodedAreas: DecodedAreas,
+  meta: AreasMeta,
+  condMeta: ConditionsMeta | null,
+  names: string[],
+  targetCell = 8,
+  limit = 10
+): { sortedByText: string; entries: TopAreaEntry[] } {
+  const infoA = formatLayerRefInfo(biv.layerA, meta, condMeta);
+  const infoB = formatLayerRefInfo(biv.layerB, meta, condMeta);
+
+  const colA = targetCell % 3;
+  const rowB = Math.floor(targetCell / 3);
+  const loA = colA === 0 ? biv.breaksA[0] : colA === 1 ? biv.breaksA[1] : biv.breaksA[2];
+  const hiA = colA === 0 ? biv.breaksA[1] : colA === 1 ? biv.breaksA[2] : biv.breaksA[3];
+  const loB = rowB === 0 ? biv.breaksB[0] : rowB === 1 ? biv.breaksB[1] : biv.breaksB[2];
+  const hiB = rowB === 0 ? biv.breaksB[1] : rowB === 1 ? biv.breaksB[2] : biv.breaksB[3];
+  const spanA = Math.max(1e-6, hiA - loA);
+  const spanB = Math.max(1e-6, hiB - loB);
+
+  const scored: Array<{ idx: number; score: number }> = [];
+  const maxIdx = biv.scope === 'england' ? ENGLAND_AREA_COUNT : decodedAreas.count;
+  for (let i = 0; i < maxIdx; i++) {
+    if (biv.areaCells[i] !== targetCell) continue;
+    const va = biv.valuesA[i];
+    const vb = biv.valuesB[i];
+    const scoreA = colA === 0 ? 1 - (va - loA) / spanA : (va - loA) / spanA;
+    const scoreB = rowB === 0 ? 1 - (vb - loB) / spanB : (vb - loB) / spanB;
+    scored.push({ idx: i, score: scoreA + scoreB });
+  }
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+  const sortedByText =
+    targetCell === 8
+      ? `Sorted by highest combined ${infoA.shortLabel} and ${infoB.shortLabel}.`
+      : `Sorted by fit within ${infoA.shortLabel} and ${infoB.shortLabel}.`;
+
+  const entries: TopAreaEntry[] = scored.slice(0, limit).map(({ idx }) => ({
+    idx,
+    code: meta.codes[idx],
+    name: names[idx] ?? meta.codes[idx],
+    laName: meta.localAuthorities[decodedAreas.laIdx[idx]]?.name ?? '',
+    primaryText: `${infoA.shortLabel}: ${formatLayerPointValue(biv.layerA, biv.valuesA[idx], biv.unit)}`,
+    secondaryText: `${infoB.shortLabel}: ${formatLayerPointValue(biv.layerB, biv.valuesB[idx], biv.unit)}`,
+  }));
+
+  return { sortedByText, entries };
+}
+
+export function getTop10PriorityAreas(
+  priorityResult: PriorityEvaluationResult,
+  condMeta: ConditionsMeta,
+  decodedAreas: DecodedAreas,
+  meta: AreasMeta,
+  names: string[],
+  groupId: PriorityGroupId = 'act_first',
+  limit = 10
+): { sortedByText: string; entries: TopAreaEntry[] } {
+  const issueSpec = condMeta.priorityIssues.find((p) => p.id === priorityResult.issueId)!;
+  const grpDef = PRIORITY_GROUP_DEFS.find((g) => g.id === groupId)!;
+  const byPressureFirst = groupId === 'act_first' || groupId === 'needs_other';
+
+  const matches: number[] = [];
+  for (let i = 0; i < ENGLAND_AREA_COUNT; i++) {
+    if (priorityResult.areaGroups[i] === grpDef.code) {
+      matches.push(i);
+    }
+  }
+
+  matches.sort((a, b) => {
+    const pDiff = priorityResult.pressureValues[b] - priorityResult.pressureValues[a];
+    const gDiff = priorityResult.gainValuesGbp[b] - priorityResult.gainValuesGbp[a];
+    if (byPressureFirst) {
+      if (Math.abs(pDiff) > 1e-9) return pDiff;
+      if (Math.abs(gDiff) > 1e-9) return gDiff;
+    } else {
+      if (Math.abs(gDiff) > 1e-9) return gDiff;
+      if (Math.abs(pDiff) > 1e-9) return pDiff;
+    }
+    return a - b;
+  });
+
+  const sortedByText = byPressureFirst
+    ? `Sorted by highest ${issueSpec.pressureLabel.toLowerCase()}, then highest modelled benefit per person.`
+    : `Sorted by highest modelled benefit per person, then ${issueSpec.pressureLabel.toLowerCase()}.`;
+
+  const entries: TopAreaEntry[] = matches.slice(0, limit).map((idx) => ({
+    idx,
+    code: meta.codes[idx],
+    name: names[idx] ?? meta.codes[idx],
+    laName: meta.localAuthorities[decodedAreas.laIdx[idx]]?.name ?? '',
+    primaryText: formatConditionValue(priorityResult.pressureValues[idx], issueSpec.pressureKey),
+    secondaryText: `${formatGbpPerPerson(priorityResult.gainValuesGbp[idx])} benefit/person`,
+  }));
+
+  return { sortedByText, entries };
+}
+
+export function computeAreaQuickSummary(params: {
+  isEngland: boolean;
+  hasCobensData: boolean;
+  netPerPersonTrue: number;
+  condRows: Array<{
+    key: ExploreConditionKey;
+    label: string;
+    value: number;
+    median: number;
+    verdict: string;
+  }>;
+  actFirstIssues: string[];
+  matchedActions: ActionRule[];
+}): { issueLine: string; optionLine: string } {
+  const { isEngland, hasCobensData, netPerPersonTrue, condRows, actFirstIssues, matchedActions } =
+    params;
+
+  let issueLine: string;
+  if (!isEngland) {
+    if (!hasCobensData) {
+      issueLine =
+        'No current condition or climate benefit figures are published for this Data Zone yet.';
+    } else {
+      issueLine = `Current pressure data is not yet added outside England; modelled 2025–2050 net benefit is ${formatGbpPerPerson(netPerPersonTrue)} per person.`;
+    }
+  } else {
+    const highest = condRows
+      .filter((r) => r.verdict === 'Highest third')
+      .sort((a, b) => b.value / Math.max(1e-6, b.median) - a.value / Math.max(1e-6, a.median));
+    if (highest.length > 0) {
+      const top = highest[0];
+      const actTag = actFirstIssues.length > 0 ? ` — Act first on ${actFirstIssues.join(' and ')}` : '';
+      issueLine = `${top.label} is highest relative to England (${formatConditionValue(top.value, top.key)} vs ${formatConditionThreshold(top.median, top.key)} typical)${actTag}.`;
+    } else {
+      issueLine =
+        'No major current issue stands out here: air pollution, transport noise, and cold homes all sit outside England’s highest third.';
+    }
+  }
+
+  let optionLine: string;
+  if (!isEngland) {
+    optionLine = 'Verified policy options in this atlas currently cover England only.';
+  } else if (matchedActions.length > 0) {
+    const first = matchedActions[0];
+    optionLine = `${first.issue}: ${first.action}`;
+  } else {
+    optionLine =
+      'No verified action rule applies here under current thresholds (explore the figures below).';
+  }
+
+  return { issueLine, optionLine };
+}
+
+export function computeLiveResultSentence(params: {
+  showStartScreen: boolean;
+  searchPromptMode: boolean;
+  selectedAreaIdx: number | null;
+  workspaceTab: WorkspaceTab;
+  layerDomain: 'cobens' | 'condition';
+  activeCobensKey: ValueColumnKey;
+  cobensUnit: CobensUnitMode;
+  activeConditionKey: ExploreConditionKey;
+  incomeFilter: 'all' | 'lowest_20' | 'lowest_40' | 'other_60';
+  combineResult: CombineResult | null;
+  bivariateCellHover: number | null;
+  bivariateCellFilter: number | null;
+  priorityResult: PriorityEvaluationResult | null;
+  priorityGroupFilter: 'all' | PriorityGroupId;
+  meta: AreasMeta | null;
+  condMeta: ConditionsMeta | null;
+  names: string[] | null;
+  decodedAreas: DecodedAreas | null;
+  decodedCond: DecodedConditions | null;
+  quantileSpec: QuantileSpec | null;
+}): string {
+  const {
+    showStartScreen,
+    searchPromptMode,
+    selectedAreaIdx,
+    workspaceTab,
+    layerDomain,
+    activeCobensKey,
+    cobensUnit,
+    activeConditionKey,
+    incomeFilter,
+    combineResult,
+    bivariateCellHover,
+    bivariateCellFilter,
+    priorityResult,
+    priorityGroupFilter,
+    meta,
+    condMeta,
+    names,
+    decodedAreas,
+    decodedCond,
+    quantileSpec,
+  } = params;
+
+  if (!meta || !condMeta || !decodedAreas) {
+    return 'Loading official UK and England data layers…';
+  }
+
+  if (selectedAreaIdx !== null && names) {
+    const areaName = names[selectedAreaIdx] ?? meta.codes[selectedAreaIdx];
+    const laName = meta.localAuthorities[decodedAreas.laIdx[selectedAreaIdx]]?.name ?? '';
+    const isEngland = selectedAreaIdx < ENGLAND_AREA_COUNT && Boolean(decodedCond);
+    if (decodedAreas.hasData[selectedAreaIdx] !== 1) {
+      return `${areaName} (${laName}): No modelled or condition data is published for this Data Zone.`;
+    }
+    const sumCol = meta.columns[0];
+    const pop = decodedAreas.population[selectedAreaIdx];
+    const millions = decodedAreas.qValues[0][selectedAreaIdx] * sumCol.scale;
+    const pp = pop > 0 ? (millions * 1_000_000) / pop : 0;
+
+    if (!isEngland || !decodedCond) {
+      return `${areaName} (${laName}): ${formatGbpPerPerson(pp)} net modelled benefit per person (2025–2050); condition data not yet added outside England.`;
+    }
+    const highList: string[] = [];
+    if (decodedCond.fuelPoverty[selectedAreaIdx] >= condMeta.columns.find((c) => c.key === 'fuel_poverty')!.topThirdCutoff) {
+      highList.push('cold homes');
+    }
+    if (decodedCond.noise55Pct[selectedAreaIdx] >= condMeta.columns.find((c) => c.key === 'noise_55db')!.topThirdCutoff) {
+      highList.push('transport noise');
+    }
+    if (decodedCond.pm25[selectedAreaIdx] >= condMeta.columns.find((c) => c.key === 'pm25')!.topThirdCutoff) {
+      highList.push('PM2.5 air pollution');
+    }
+    if (highList.length > 0) {
+      return `${areaName} (${laName}) sits in England's highest third for ${highList.join(' and ')} (net climate benefit ${formatGbpPerPerson(pp)} per person).`;
+    }
+    return `${areaName} (${laName}) sits outside England's highest third on air, noise and cold homes (net climate benefit ${formatGbpPerPerson(pp)} per person).`;
+  }
+
+  if (searchPromptMode && !showStartScreen && workspaceTab === 'explore') {
+    return 'Search for a street name, town, council or code above, or click any place on the map.';
+  }
+
+  if (showStartScreen) {
+    return '46,428 neighbourhoods across Britain · choose a question to see the data.';
+  }
+
+  if (workspaceTab === 'combine' && combineResult) {
+    if (combineResult.mode === 'bivariate') {
+      const targetCell = bivariateCellHover ?? bivariateCellFilter ?? 8;
+      return describeBivariateCell(targetCell, combineResult, meta, condMeta).sentence;
+    }
+    const infoA = formatLayerRefInfo(combineResult.layerA, meta, condMeta);
+    const infoB = formatLayerRefInfo(combineResult.layerB, meta, condMeta);
+    const ukTotal = formatTotalBillionsOrMillions(combineResult.spec.ukTotalMillions, false);
+    const typVal = formatCobensValue(combineResult.spec.medianValue, cobensUnit, false);
+    return `${infoA.shortLabel} plus ${infoB.shortLabel} adds up to ${ukTotal} across the UK (${typVal} in a typical neighbourhood, 2025–2050).`;
+  }
+
+  if (workspaceTab === 'priority' && priorityResult) {
+    const activeGroup = priorityGroupFilter === 'all' ? 'act_first' : priorityGroupFilter;
+    const grp = priorityResult.groups.find((g) => g.id === activeGroup)!;
+    const issueLabel =
+      priorityResult.issueId === 'cold_homes'
+        ? 'cold homes'
+        : priorityResult.issueId === 'noise'
+          ? 'transport noise'
+          : priorityResult.issueId === 'air_pm25'
+            ? 'PM2.5 air pollution'
+            : 'NO2 air pollution';
+    if (grp.id === 'act_first') {
+      if (priorityResult.issueId === 'cold_homes') {
+        return `${grp.areas.toLocaleString('en-GB')} neighbourhoods in England should fix cold homes first (${formatResidentsCount(grp.residents)} residents).`;
+      }
+      return `${grp.areas.toLocaleString('en-GB')} neighbourhoods in England rank in Act first for ${issueLabel} (${formatResidentsCount(grp.residents)} residents).`;
+    }
+    return `${grp.areas.toLocaleString('en-GB')} neighbourhoods in England sit in "${grp.label}" for ${issueLabel} (${formatResidentsCount(grp.residents)} residents).`;
+  }
+
+  if (layerDomain === 'condition' && decodedCond) {
+    const col = condMeta.columns.find((c) => c.key === activeConditionKey)!;
+    let highCount = 0;
+    for (let i = 0; i < ENGLAND_AREA_COUNT; i++) {
+      const v = getConditionValueAt(decodedCond, i, activeConditionKey);
+      if (v >= col.topThirdCutoff) highCount++;
+    }
+    return `${highCount.toLocaleString('en-GB')} neighbourhoods in England sit in the highest third for ${col.label.toLowerCase()} (${formatConditionValue(col.topThirdCutoff, activeConditionKey)}+).`;
+  }
+
+  const cobCol = meta.columns.find((c) => c.key === activeCobensKey)!;
+  if (incomeFilter !== 'all' && decodedCond) {
+    let count = 0;
+    for (let i = 0; i < ENGLAND_AREA_COUNT; i++) {
+      const d = decodedCond.incomeDecile[i];
+      if (
+        (incomeFilter === 'lowest_20' && d <= 2) ||
+        (incomeFilter === 'lowest_40' && d <= 4) ||
+        (incomeFilter === 'other_60' && d >= 5)
+      ) {
+        count++;
+      }
+    }
+    const label =
+      incomeFilter === 'lowest_20'
+        ? 'the 20% lowest-income neighbourhoods'
+        : incomeFilter === 'lowest_40'
+          ? 'the 40% lowest-income neighbourhoods'
+          : 'the higher-income 60% of neighbourhoods';
+    return `Showing ${count.toLocaleString('en-GB')} English neighbourhoods in ${label} for ${cobCol.label.toLowerCase()}.`;
+  }
+
+  if (cobCol.key === 'excess_heat') {
+    return 'Modelled 2025–2050 excess heat benefit stays near £0 everywhere across the UK.';
+  }
+  if (cobCol.key === 'hassle_costs') {
+    const negCount = quantileSpec?.activeCount ?? 46423;
+    const typ = formatGbpPerPerson(cobCol.perPersonMedian * 1_000_000);
+    return `${negCount.toLocaleString('en-GB')} UK neighbourhoods show longer travel-time costs in 2025–2050 (${typ} per person in a typical area).`;
+  }
+  const typ = formatCobensValue(
+    cobensUnit === 'per_person' ? cobCol.perPersonMedian * 1_000_000 : cobCol.median,
+    cobensUnit,
+    false
+  );
+  return `Modelled ${cobCol.label.toLowerCase()} brings ${formatTotalBillionsOrMillions(cobCol.total, false)} across the UK, 2025–2050 (${typ} in a typical neighbourhood).`;
 }

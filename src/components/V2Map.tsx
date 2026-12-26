@@ -24,7 +24,7 @@ import {
   formatLayerRefInfo,
   formatQuantileCut,
 } from '../lib/formatters';
-import { BIVARIATE_COLORS } from '../lib/v2Analysis';
+import { BIVARIATE_COLORS, computeLiveResultSentence, describeBivariateCell } from '../lib/v2Analysis';
 
 function QuantileLegendBlock({
   title,
@@ -108,7 +108,7 @@ function QuantileLegendBlock({
               <span>
                 {spec.mode === 'gains'
                   ? `${spec.oppositeCount.toLocaleString('en-GB')} areas with net cost (< £0)`
-                  : `${spec.oppositeCount.toLocaleString('en-GB')} areas with net gain (> £0)`}
+                  : `${spec.oppositeCount.toLocaleString('en-GB')} areas with net benefit (> £0)`}
               </span>
             </div>
           )}
@@ -127,7 +127,7 @@ function QuantileLegendBlock({
       <p className="mt-1.5 hidden text-[11px] text-muted sm:block">
         {spec.mode === 'costs'
           ? 'Five equal fifths of areas with costs.'
-          : 'Five equal fifths of areas with gains.'}
+          : 'Five equal fifths of areas with benefits.'}
       </p>
     </>
   );
@@ -139,11 +139,42 @@ interface HoverTip {
   idx: number;
 }
 
-function getBoundsPadding(container: HTMLElement | null) {
+function getBoundsPadding(container: HTMLElement | null, compactMobileStart = false) {
   const isMobile = (container?.clientWidth ?? 1000) < 640;
+  if (isMobile && compactMobileStart) {
+    return { top: 8, bottom: 8, left: 8, right: 8 };
+  }
   return isMobile
     ? { top: 54, bottom: 56, left: 12, right: 12 }
     : { top: 58, bottom: 96, left: 24, right: 24 };
+}
+
+const paintCacheByMap = new WeakMap<
+  maplibregl.Map,
+  { colors: string[]; opacities: Float32Array }
+>();
+
+function applyMapPaintDiff(
+  map: maplibregl.Map,
+  count: number,
+  getStyle: (idx: number) => { color: string; opacity: number }
+) {
+  let cache = paintCacheByMap.get(map);
+  if (!cache || cache.colors.length !== count) {
+    cache = {
+      colors: new Array<string>(count).fill(''),
+      opacities: new Float32Array(count).fill(-1),
+    };
+    paintCacheByMap.set(map, cache);
+  }
+  for (let i = 0; i < count; i++) {
+    const { color, opacity } = getStyle(i);
+    if (cache.colors[i] !== color || Math.abs(cache.opacities[i] - opacity) > 1e-4) {
+      cache.colors[i] = color;
+      cache.opacities[i] = opacity;
+      map.setFeatureState({ source: 'areas', sourceLayer: 'areas', id: i }, { c: color, o: opacity });
+    }
+  }
 }
 
 export default function V2Map() {
@@ -156,6 +187,8 @@ export default function V2Map() {
   const coastlineTopo = useAtlasV2Store((s) => s.coastlineTopo);
 
   const workspaceTab = useAtlasV2Store((s) => s.workspaceTab);
+  const showStartScreen = useAtlasV2Store((s) => s.showStartScreen);
+  const searchPromptMode = useAtlasV2Store((s) => s.searchPromptMode);
   const layerDomain = useAtlasV2Store((s) => s.layerDomain);
   const activeCobensKey = useAtlasV2Store((s) => s.activeCobensKey);
   const cobensUnit = useAtlasV2Store((s) => s.cobensUnit);
@@ -164,6 +197,7 @@ export default function V2Map() {
   const incomeFilter = useAtlasV2Store((s) => s.incomeFilter);
   const combineResult = useAtlasV2Store((s) => s.combineResult);
   const bivariateCellFilter = useAtlasV2Store((s) => s.bivariateCellFilter);
+  const bivariateCellHover = useAtlasV2Store((s) => s.bivariateCellHover);
   const priorityIssue = useAtlasV2Store((s) => s.priorityIssue);
   const priorityResult = useAtlasV2Store((s) => s.priorityResult);
   const priorityGroupFilter = useAtlasV2Store((s) => s.priorityGroupFilter);
@@ -172,6 +206,8 @@ export default function V2Map() {
   const flyRequest = useAtlasV2Store((s) => s.flyRequest);
 
   const selectArea = useAtlasV2Store((s) => s.selectArea);
+  const setBivariateCellFilter = useAtlasV2Store((s) => s.setBivariateCellFilter);
+  const setBivariateCellHover = useAtlasV2Store((s) => s.setBivariateCellHover);
   const flyTo = useAtlasV2Store((s) => s.flyTo);
   const resetView = useAtlasV2Store((s) => s.resetView);
   const getActiveAreaColorAndOpacity = useAtlasV2Store((s) => s.getActiveAreaColorAndOpacity);
@@ -288,12 +324,14 @@ export default function V2Map() {
         ],
       },
       bounds: UK_DEFAULT_BOUNDS,
-      fitBoundsOptions: { padding: getBoundsPadding(containerRef.current) },
+      fitBoundsOptions: {
+        padding: getBoundsPadding(containerRef.current, useAtlasV2Store.getState().showStartScreen),
+      },
       maxBounds: [
         [-26.0, 42.0],
         [16.0, 68.0],
       ],
-      minZoom: 2.6,
+      minZoom: 3.0,
       maxZoom: 15.5,
       dragRotate: false,
       pitchWithRotate: false,
@@ -303,6 +341,7 @@ export default function V2Map() {
     map.touchZoomRotate.disableRotation();
 
     map.on('load', () => {
+      paintCacheByMap.delete(map);
       setMapReady(true);
     });
 
@@ -373,15 +412,11 @@ export default function V2Map() {
     };
   }, [ready, coastlineGeoJson]);
 
-  // Apply dynamic polygon colours + opacity across all 46,428 areas whenever layer/filter switches
+  // Apply dynamic polygon colours + opacity across changed features only (fast hover highlighting)
   useEffect(() => {
     const map = mapRef.current;
     if (!mapReady || !map || !meta) return;
-
-    for (let i = 0; i < meta.count; i++) {
-      const { color, opacity } = getActiveAreaColorAndOpacity(i);
-      map.setFeatureState({ source: 'areas', sourceLayer: 'areas', id: i }, { c: color, o: opacity });
-    }
+    applyMapPaintDiff(map, meta.count, getActiveAreaColorAndOpacity);
   }, [
     mapReady,
     meta,
@@ -393,6 +428,7 @@ export default function V2Map() {
     incomeFilter,
     combineResult,
     bivariateCellFilter,
+    bivariateCellHover,
     priorityResult,
     priorityGroupFilter,
     getActiveAreaColorAndOpacity,
@@ -419,6 +455,16 @@ export default function V2Map() {
     prevSelectedRef.current = selectedAreaIdx;
   }, [mapReady, selectedAreaIdx]);
 
+  // Re-sync MapLibre canvas sizing when Start Screen height changes on mobile
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapReady || !map) return;
+    const raf = requestAnimationFrame(() => {
+      map.resize();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [mapReady, showStartScreen]);
+
   // Handle imperative flyTo / fitBounds requests cleanly
   useEffect(() => {
     const map = mapRef.current;
@@ -426,7 +472,7 @@ export default function V2Map() {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (flyRequest.bounds) {
       map.fitBounds(flyRequest.bounds, {
-        padding: getBoundsPadding(containerRef.current),
+        padding: getBoundsPadding(containerRef.current, showStartScreen),
         duration: reducedMotion ? 0 : 750,
       });
     } else if (flyRequest.center) {
@@ -436,7 +482,7 @@ export default function V2Map() {
         duration: reducedMotion ? 0 : 750,
       });
     }
-  }, [mapReady, flyRequest]);
+  }, [mapReady, flyRequest, showStartScreen]);
 
   // Escape resets selected area or council focus cleanly
   useEffect(() => {
@@ -455,6 +501,54 @@ export default function V2Map() {
   const activeCobensMeta = meta?.columns.find((c) => c.key === activeCobensKey);
   const activeCondMeta = condMeta?.columns.find((c) => c.key === activeConditionKey);
   const activeQuantileSpec = quantileCache[`${activeCobensKey}:${cobensUnit}`] ?? null;
+
+  const liveResultSentence = useMemo(
+    () =>
+      computeLiveResultSentence({
+        showStartScreen,
+        searchPromptMode,
+        selectedAreaIdx,
+        workspaceTab,
+        layerDomain,
+        activeCobensKey,
+        cobensUnit,
+        activeConditionKey,
+        incomeFilter,
+        combineResult,
+        bivariateCellHover,
+        bivariateCellFilter,
+        priorityResult,
+        priorityGroupFilter,
+        meta,
+        condMeta,
+        names,
+        decodedAreas,
+        decodedCond,
+        quantileSpec: activeQuantileSpec,
+      }),
+    [
+      showStartScreen,
+      searchPromptMode,
+      selectedAreaIdx,
+      workspaceTab,
+      layerDomain,
+      activeCobensKey,
+      cobensUnit,
+      activeConditionKey,
+      incomeFilter,
+      combineResult,
+      bivariateCellHover,
+      bivariateCellFilter,
+      priorityResult,
+      priorityGroupFilter,
+      meta,
+      condMeta,
+      names,
+      decodedAreas,
+      decodedCond,
+      activeQuantileSpec,
+    ]
+  );
 
   // Build hover readout string safely across Explore, Combine & Priority Finder
   let hoverReadout = '';
@@ -518,262 +612,340 @@ export default function V2Map() {
   }
 
   return (
-    <div className="relative h-full w-full select-none bg-water">
-      <div ref={containerRef} className="h-full w-full" aria-label="Interactive UK climate map" />
+    <div className="flex h-full w-full flex-col select-none bg-water">
+      {/* Live Plain Result Sentence Bar Above the Map */}
+      {liveResultSentence && (
+        <div
+          aria-live="polite"
+          className="z-20 shrink-0 border-b border-line bg-panel/95 px-3 py-2 text-xs font-medium text-ink md:px-4 md:text-[13px]"
+        >
+          {liveResultSentence}
+        </div>
+      )}
 
-      {/* Top-left Quick City Focus Strip */}
-      <div className="pointer-events-auto absolute left-3 top-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-1 rounded border border-line bg-panel/95 px-2 py-1.5 text-xs shadow-sm">
-        <span className="mr-1 hidden text-[11px] font-medium text-muted sm:inline">Jump to</span>
-        {FOCUS_CITIES.map((city) => (
+      <div className="relative min-h-0 flex-1">
+        <div ref={containerRef} className="h-full w-full" aria-label="Interactive UK climate map" />
+
+        {/* Top-left Quick City Focus Strip (hidden on mobile Start Screen so preview map stays unobstructed) */}
+        <div
+          className={`pointer-events-auto absolute left-3 top-3 z-10 max-w-[calc(100%-24px)] flex-wrap items-center gap-1 rounded border border-line bg-panel/95 px-2 py-1.5 text-xs shadow-sm ${
+            showStartScreen ? 'hidden sm:flex' : 'flex'
+          }`}
+        >
+          <span className="mr-1 hidden text-[11px] font-medium text-muted sm:inline">Jump to</span>
+          {FOCUS_CITIES.map((city) => (
+            <button
+              key={city.name}
+              type="button"
+              onClick={() => flyTo({ center: [city.lon, city.lat], zoom: city.zoom })}
+              className="rounded px-1.5 py-0.5 text-ink hover:bg-ground hover:text-action"
+            >
+              {city.name}
+            </button>
+          ))}
+          <span className="mx-0.5 h-3.5 w-px bg-line" aria-hidden="true" />
           <button
-            key={city.name}
             type="button"
-            onClick={() => flyTo({ center: [city.lon, city.lat], zoom: city.zoom })}
-            className="rounded px-1.5 py-0.5 text-ink hover:bg-ground hover:text-action"
+            onClick={resetView}
+            className="rounded px-1.5 py-0.5 font-medium text-action hover:bg-action-soft"
           >
-            {city.name}
+            Reset view
           </button>
-        ))}
-        <span className="mx-0.5 h-3.5 w-px bg-line" aria-hidden="true" />
-        <button
-          type="button"
-          onClick={resetView}
-          className="rounded px-1.5 py-0.5 font-medium text-action hover:bg-action-soft"
-        >
-          Reset view
-        </button>
-      </div>
+        </div>
 
-      {/* Bottom-right Zoom Buttons */}
-      <div className="pointer-events-auto absolute bottom-3 right-3 z-10 flex flex-col overflow-hidden rounded border border-line bg-panel shadow-sm">
-        <button
-          type="button"
-          aria-label="Zoom in"
-          onClick={() => mapRef.current?.zoomIn({ duration: 250 })}
-          className="flex h-8 w-8 items-center justify-center border-b border-line text-base font-medium text-ink hover:bg-ground"
+        {/* Bottom-right Zoom Buttons */}
+        <div
+          className={`pointer-events-auto absolute bottom-3 right-3 z-10 flex-col overflow-hidden rounded border border-line bg-panel shadow-sm ${
+            showStartScreen ? 'hidden sm:flex' : 'flex'
+          }`}
         >
-          +
-        </button>
-        <button
-          type="button"
-          aria-label="Zoom out"
-          onClick={() => mapRef.current?.zoomOut({ duration: 250 })}
-          className="flex h-8 w-8 items-center justify-center text-base font-medium text-ink hover:bg-ground"
-        >
-          -
-        </button>
-      </div>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            onClick={() => mapRef.current?.zoomIn({ duration: 250 })}
+            className="flex h-8 w-8 items-center justify-center border-b border-line text-base font-medium text-ink hover:bg-ground"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom out"
+            onClick={() => mapRef.current?.zoomOut({ duration: 250 })}
+            className="flex h-8 w-8 items-center justify-center text-base font-medium text-ink hover:bg-ground"
+          >
+            -
+          </button>
+        </div>
 
-      {/* Bottom-left Plain-Language Legend Card */}
-      {meta && condMeta && (
-        <div className="pointer-events-auto absolute bottom-3 left-3 z-10 min-w-[235px] max-w-[calc(100%-64px)] rounded border border-line bg-panel/95 p-2.5 text-xs shadow-sm sm:min-w-[275px] sm:max-w-[320px] sm:p-3">
-          {workspaceTab === 'combine' && combineResult ? (
-            combineResult.mode === 'total' ? (
-              <QuantileLegendBlock
-                title={`${formatLayerRefInfo(combineResult.layerA, meta, condMeta).shortLabel} + ${formatLayerRefInfo(combineResult.layerB, meta, condMeta).shortLabel}`}
-                subtitle={`Combined · ${combineResult.unit === 'per_person' ? 'per person' : 'per area'}`}
-                unit={combineResult.unit}
-                spec={combineResult.spec}
-              />
-            ) : (
-              (() => {
-                const infoA = formatLayerRefInfo(combineResult.layerA, meta, condMeta);
-                const infoB = formatLayerRefInfo(combineResult.layerB, meta, condMeta);
-                return (
-                  <>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="font-semibold text-ink">
-                        {infoA.shortLabel} × {infoB.shortLabel}
-                      </span>
-                      <span className="text-[11px] text-muted">
-                        {combineResult.scope === 'england' ? 'England' : 'All UK'}
-                      </span>
-                    </div>
-                    <div className="mt-1.5 flex items-center gap-2 sm:mt-2 sm:gap-3">
-                      <div className="grid h-10 w-10 shrink-0 grid-cols-3 gap-0.5 rounded border border-line p-0.5 sm:h-12 sm:w-12">
-                        {[2, 1, 0].map((r) =>
-                          [0, 1, 2].map((c) => (
+        {/* Bottom-left Plain-Language Legend Card (hidden on mobile Start Screen so preview map stays unobstructed) */}
+        {meta && condMeta && (
+          <div
+            className={`pointer-events-auto absolute bottom-3 left-3 z-10 rounded border border-line bg-panel/95 p-2.5 text-xs shadow-sm sm:p-3 ${
+              showStartScreen ? 'hidden sm:block' : 'block'
+            } ${
+              workspaceTab === 'combine' && combineResult?.mode === 'bivariate'
+                ? 'min-w-[265px] max-w-[calc(100%-56px)] sm:min-w-[330px] sm:max-w-[380px]'
+                : 'min-w-[235px] max-w-[calc(100%-64px)] sm:min-w-[275px] sm:max-w-[320px]'
+            }`}
+          >
+            {workspaceTab === 'combine' && combineResult ? (
+              combineResult.mode === 'total' ? (
+                <QuantileLegendBlock
+                  title={`${formatLayerRefInfo(combineResult.layerA, meta, condMeta).shortLabel} + ${formatLayerRefInfo(combineResult.layerB, meta, condMeta).shortLabel}`}
+                  subtitle={`Combined · ${combineResult.unit === 'per_person' ? 'per person' : 'per area'}`}
+                  unit={combineResult.unit}
+                  spec={combineResult.spec}
+                />
+              ) : (
+                (() => {
+                  const infoA = formatLayerRefInfo(combineResult.layerA, meta, condMeta);
+                  const infoB = formatLayerRefInfo(combineResult.layerB, meta, condMeta);
+                  const activeLegendCell = bivariateCellHover ?? bivariateCellFilter ?? 8;
+                  const cellInfo = describeBivariateCell(
+                    activeLegendCell,
+                    combineResult,
+                    meta,
+                    condMeta
+                  );
+                  return (
+                    <>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-semibold text-ink">
+                          {infoA.shortLabel} &amp; {infoB.shortLabel}
+                        </span>
+                        <span className="text-[11px] text-muted">
+                          {combineResult.scope === 'england' ? 'England' : 'All UK'}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 flex items-start gap-3">
+                        {/* Interactive Larger 3x3 Grid + Explicit Word Axis Labels */}
+                        <div className="shrink-0">
+                          <div className="flex items-center gap-1.5">
+                            <div className="flex h-[74px] flex-col justify-between text-right text-[10px] leading-none text-muted sm:h-[90px]">
+                              <span className="font-medium text-ink">High</span>
+                              <span>Mid</span>
+                              <span>Low</span>
+                            </div>
+
                             <div
-                              key={`${r}-${c}`}
-                              style={{ backgroundColor: BIVARIATE_COLORS[r * 3 + c] }}
-                            />
-                          ))
-                        )}
+                              className="grid h-[74px] w-[74px] grid-cols-3 gap-1 rounded border border-line bg-ground p-1 sm:h-[90px] sm:w-[90px]"
+                              onMouseLeave={() => setBivariateCellHover(null)}
+                              role="group"
+                              aria-label="Interactive bivariate map legend squares"
+                            >
+                              {[2, 1, 0].map((r) =>
+                                [0, 1, 2].map((c) => {
+                                  const cellIdx = r * 3 + c;
+                                  const isHover = bivariateCellHover === cellIdx;
+                                  const isLock = bivariateCellFilter === cellIdx;
+                                  return (
+                                    <button
+                                      key={cellIdx}
+                                      type="button"
+                                      onMouseEnter={() => setBivariateCellHover(cellIdx)}
+                                      onFocus={() => setBivariateCellHover(cellIdx)}
+                                      onBlur={() => setBivariateCellHover(null)}
+                                      onClick={() =>
+                                        setBivariateCellFilter(isLock ? null : cellIdx)
+                                      }
+                                      aria-label={describeBivariateCell(cellIdx, combineResult, meta, condMeta).title}
+                                      aria-pressed={isLock}
+                                      style={{ backgroundColor: BIVARIATE_COLORS[cellIdx] }}
+                                      className={`h-full w-full rounded-[2px] border ${
+                                        isLock
+                                          ? 'border-ink ring-2 ring-ink'
+                                          : isHover
+                                            ? 'border-ink ring-1 ring-ink'
+                                            : 'border-ink/15 hover:border-ink'
+                                      }`}
+                                    />
+                                  );
+                                })
+                              )}
+                            </div>
+                          </div>
+                          <div className="mt-1 pl-6 text-center text-[10px] text-muted">
+                            <div className="flex justify-between">
+                              <span>Low</span>
+                              <span className="font-medium text-ink">High</span>
+                            </div>
+                            <div className="font-medium text-ink">{infoA.shortLabel} across</div>
+                          </div>
+                        </div>
+
+                        {/* One-line explanation + Vertical Axis Label + Quick Reference */}
+                        <div className="min-w-0 flex-1 space-y-1.5 text-[11px]">
+                          <div className="text-[10px] text-muted">
+                            Upwards: <span className="font-medium text-ink">{infoB.shortLabel}</span>
+                          </div>
+                          <div className="rounded border border-line bg-ground px-2 py-1.5">
+                            <div className="flex items-center gap-1.5 font-semibold text-ink">
+                              <span
+                                className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                                style={{ backgroundColor: BIVARIATE_COLORS[activeLegendCell] }}
+                              />
+                              <span className="truncate">{cellInfo.title}</span>
+                            </div>
+                            <p className="mt-0.5 leading-snug text-muted">{cellInfo.sentence}</p>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-muted">
+                            <span>Hover square to highlight · click to lock</span>
+                            {bivariateCellFilter !== null && (
+                              <button
+                                type="button"
+                                onClick={() => setBivariateCellFilter(null)}
+                                className="shrink-0 font-medium text-action underline"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div className="space-y-0.5 text-[10px] sm:space-y-1 sm:text-[11px]">
-                        <div className="flex items-center gap-1.5">
+
+                      {combineResult.scope === 'england' && (
+                        <div className="mt-2 flex items-center gap-1.5 border-t border-line pt-1.5 text-[11px] text-muted">
                           <span
                             className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
-                            style={{ backgroundColor: BIVARIATE_COLORS[8] }}
+                            style={{ backgroundColor: CONDITION_THIRD_COLORS.noData }}
                           />
-                          <span className="font-medium text-ink">Both high</span>
+                          <span>Wales, Scotland &amp; NI: Condition data not yet added</span>
                         </div>
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
-                            style={{ backgroundColor: BIVARIATE_COLORS[2] }}
-                          />
-                          <span className="text-ink">Only {infoA.shortLabel} is high</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
-                            style={{ backgroundColor: BIVARIATE_COLORS[6] }}
-                          />
-                          <span className="text-ink">Only {infoB.shortLabel} is high</span>
-                        </div>
-                        <div className="hidden items-center gap-1.5 sm:flex">
-                          <span
-                            className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
-                            style={{ backgroundColor: BIVARIATE_COLORS[0] }}
-                          />
-                          <span className="text-muted">Both lowest</span>
-                        </div>
-                      </div>
-                    </div>
-                    {combineResult.scope === 'england' && (
-                      <div className="mt-1.5 flex items-center gap-1.5 border-t border-line pt-1.5 text-[11px] text-muted">
+                      )}
+                    </>
+                  );
+                })()
+              )
+            ) : workspaceTab === 'priority' && priorityResult ? (
+              <>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-semibold text-ink">
+                    Priority ·{' '}
+                    {condMeta.priorityIssues.find((p) => p.id === priorityIssue)?.label}
+                  </span>
+                  <span className="text-[11px] text-muted">England only</span>
+                </div>
+                <div className="mt-2 hidden space-y-1 text-[11px] sm:block">
+                  {priorityResult.groups.map((grp) => (
+                    <div key={grp.id} className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
                         <span
-                          className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
-                          style={{ backgroundColor: CONDITION_THIRD_COLORS.noData }}
+                          className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                          style={{ backgroundColor: grp.color }}
                         />
-                        <span>Wales, Scotland &amp; NI: Condition data not yet added</span>
+                        <span className="font-medium text-ink">{grp.label}</span>
                       </div>
-                    )}
-                  </>
-                );
-              })()
-            )
-          ) : workspaceTab === 'priority' && priorityResult ? (
-            <>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-semibold text-ink">
-                  Priority ·{' '}
-                  {condMeta.priorityIssues.find((p) => p.id === priorityIssue)?.label}
-                </span>
-                <span className="text-[11px] text-muted">England only</span>
-              </div>
-              {/* Desktop 4 rows */}
-              <div className="mt-2 hidden space-y-1 text-[11px] sm:block">
-                {priorityResult.groups.map((grp) => (
-                  <div key={grp.id} className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                      <span className="tabular-nums text-muted">
+                        {grp.areas.toLocaleString('en-GB')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-1.5 grid grid-cols-2 gap-x-2.5 gap-y-1 text-[10px] sm:hidden">
+                  {priorityResult.groups.map((grp) => (
+                    <div key={grp.id} className="flex items-center gap-1.5">
                       <span
-                        className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                        className="h-2.5 w-3 shrink-0 rounded-xs border border-line"
                         style={{ backgroundColor: grp.color }}
                       />
-                      <span className="font-medium text-ink">{grp.label}</span>
+                      <span className="truncate font-medium text-ink">
+                        {grp.id === 'needs_other' ? 'Other measures' : grp.label}
+                      </span>
                     </div>
-                    <span className="tabular-nums text-muted">
-                      {grp.areas.toLocaleString('en-GB')}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              {/* Mobile compact 2x2 grid so England map remains un-obscured */}
-              <div className="mt-1.5 grid grid-cols-2 gap-x-2.5 gap-y-1 text-[10px] sm:hidden">
-                {priorityResult.groups.map((grp) => (
-                  <div key={grp.id} className="flex items-center gap-1.5">
+                  ))}
+                </div>
+                {priorityIssue === 'noise' && (
+                  <p className="mt-1 text-[10px] font-medium text-ink sm:mt-1.5 sm:text-[11px]">
+                    55 dB level · combined transport noise only
+                  </p>
+                )}
+                <div className="mt-1 flex items-center gap-1.5 border-t border-line pt-1 text-[10px] text-muted sm:mt-1.5 sm:pt-1.5 sm:text-[11px]">
+                  <span
+                    className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                    style={{ backgroundColor: CONDITION_THIRD_COLORS.noData }}
+                  />
+                  <span>Wales, Scotland &amp; NI: Condition data not yet added</span>
+                </div>
+              </>
+            ) : layerDomain === 'cobens' && activeCobensMeta ? (
+              <QuantileLegendBlock
+                title={activeCobensMeta.label}
+                subtitle={`2025–2050 · ${cobensUnit === 'per_person' ? 'per person' : 'per area'}`}
+                unit={cobensUnit}
+                spec={activeQuantileSpec}
+              />
+            ) : activeCondMeta ? (
+              <>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-semibold text-ink">{activeCondMeta.label}</span>
+                  <span className="text-[11px] text-muted">England · {activeCondMeta.sourceYear}</span>
+                </div>
+                <div className="mt-2 space-y-1 text-[11px] tabular-nums">
+                  <div className="flex items-center gap-2">
                     <span
-                      className="h-2.5 w-3 shrink-0 rounded-xs border border-line"
-                      style={{ backgroundColor: grp.color }}
+                      className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                      style={{ backgroundColor: CONDITION_THIRD_COLORS.highest }}
                     />
-                    <span className="truncate font-medium text-ink">
-                      {grp.id === 'needs_other' ? 'Other measures' : grp.label}
+                    <span className="font-medium text-ink">Highest third</span>
+                    <span className="ml-auto text-muted">
+                      {formatConditionThreshold(activeCondMeta.topThirdCutoff, activeCondMeta.key)}+
                     </span>
                   </div>
-                ))}
-              </div>
-              {priorityIssue === 'noise' && (
-                <p className="mt-1 text-[10px] font-medium text-ink sm:mt-1.5 sm:text-[11px]">
-                  55 dB cut-off · combined transport noise only
-                </p>
-              )}
-              <div className="mt-1 flex items-center gap-1.5 border-t border-line pt-1 text-[10px] text-muted sm:mt-1.5 sm:pt-1.5 sm:text-[11px]">
-                <span
-                  className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
-                  style={{ backgroundColor: CONDITION_THIRD_COLORS.noData }}
-                />
-                <span>Wales, Scotland &amp; NI: Condition data not yet added</span>
-              </div>
-            </>
-          ) : layerDomain === 'cobens' && activeCobensMeta ? (
-            <QuantileLegendBlock
-              title={activeCobensMeta.label}
-              subtitle={`2025–2050 · ${cobensUnit === 'per_person' ? 'per person' : 'per area'}`}
-              unit={cobensUnit}
-              spec={activeQuantileSpec}
-            />
-          ) : activeCondMeta ? (
-            <>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-semibold text-ink">{activeCondMeta.label}</span>
-                <span className="text-[11px] text-muted">England · {activeCondMeta.sourceYear}</span>
-              </div>
-              <div className="mt-2 space-y-1 text-[11px] tabular-nums">
-                <div className="flex items-center gap-2">
-                  <span
-                    className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
-                    style={{ backgroundColor: CONDITION_THIRD_COLORS.highest }}
-                  />
-                  <span className="font-medium text-ink">Highest third</span>
-                  <span className="ml-auto text-muted">
-                    {formatConditionThreshold(activeCondMeta.topThirdCutoff, activeCondMeta.key)}+
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                      style={{ backgroundColor: CONDITION_THIRD_COLORS.middle }}
+                    />
+                    <span className="font-medium text-ink">Middle third</span>
+                    <span className="ml-auto text-muted">
+                      {formatConditionThreshold(activeCondMeta.p33, activeCondMeta.key)} –{' '}
+                      {formatConditionThreshold(activeCondMeta.topThirdCutoff, activeCondMeta.key)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                      style={{ backgroundColor: CONDITION_THIRD_COLORS.lowest }}
+                    />
+                    <span className="font-medium text-ink">Lowest third</span>
+                    <span className="ml-auto text-muted">
+                      Under {formatConditionThreshold(activeCondMeta.p33, activeCondMeta.key)}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
+                {activeCondMeta.key === 'noise_55db' && (
+                  <p className="mt-1.5 text-[11px] font-medium text-ink">
+                    55 dB level · combined transport noise only
+                  </p>
+                )}
+                <div className="mt-1.5 flex items-center gap-1.5 border-t border-line pt-1.5 text-[11px] text-muted">
                   <span
-                    className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
-                    style={{ backgroundColor: CONDITION_THIRD_COLORS.middle }}
+                    className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
+                    style={{ backgroundColor: CONDITION_THIRD_COLORS.noData }}
                   />
-                  <span className="font-medium text-ink">Middle third</span>
-                  <span className="ml-auto text-muted">
-                    {formatConditionThreshold(activeCondMeta.p33, activeCondMeta.key)} –{' '}
-                    {formatConditionThreshold(activeCondMeta.topThirdCutoff, activeCondMeta.key)}
-                  </span>
+                  <span>Wales, Scotland &amp; NI: Condition data not yet added</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span
-                    className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
-                    style={{ backgroundColor: CONDITION_THIRD_COLORS.lowest }}
-                  />
-                  <span className="font-medium text-ink">Lowest third</span>
-                  <span className="ml-auto text-muted">
-                    Under {formatConditionThreshold(activeCondMeta.p33, activeCondMeta.key)}
-                  </span>
-                </div>
-              </div>
-              {activeCondMeta.key === 'noise_55db' && (
-                <p className="mt-1.5 text-[11px] font-medium text-ink">
-                  55 dB cut-off · combined transport noise only
-                </p>
-              )}
-              <div className="mt-1.5 flex items-center gap-1.5 border-t border-line pt-1.5 text-[11px] text-muted">
-                <span
-                  className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
-                  style={{ backgroundColor: CONDITION_THIRD_COLORS.noData }}
-                />
-                <span>Wales, Scotland &amp; NI: Condition data not yet added</span>
-              </div>
-            </>
-          ) : null}
-        </div>
-      )}
+              </>
+            ) : null}
+          </div>
+        )}
 
-      {/* Floating Hover Tooltip */}
-      {hoverTip && hoverPlace && (
-        <div
-          className="pointer-events-none absolute z-30 max-w-[230px] rounded border border-line bg-panel px-2.5 py-1.5 text-xs shadow-sm"
-          style={{
-            left: hoverTip.left,
-            top: hoverTip.top,
-          }}
-        >
-          <div className="font-semibold text-ink">{hoverPlace}</div>
-          <div className="text-[11px] text-muted">{hoverCouncil}</div>
-          <div className="mt-0.5 tabular-nums font-medium text-ink">{hoverReadout}</div>
-        </div>
-      )}
+        {/* Floating Hover Tooltip */}
+        {hoverTip && hoverPlace && (
+          <div
+            className="pointer-events-none absolute z-30 max-w-[230px] rounded border border-line bg-panel px-2.5 py-1.5 text-xs shadow-sm"
+            style={{
+              left: hoverTip.left,
+              top: hoverTip.top,
+            }}
+          >
+            <div className="font-semibold text-ink">{hoverPlace}</div>
+            <div className="text-[11px] text-muted">{hoverCouncil}</div>
+            <div className="mt-0.5 tabular-nums font-medium text-ink">{hoverReadout}</div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

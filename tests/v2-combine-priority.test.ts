@@ -15,8 +15,13 @@ import {
 } from '../src/lib/conditionsCodec';
 import {
   COMBINE_PRESETS,
+  computeAreaQuickSummary,
+  computeLiveResultSentence,
+  describeBivariateCell,
   evaluateCombineLayers,
   evaluatePriorityFinder,
+  getTop10CombineCellAreas,
+  getTop10PriorityAreas,
   matchActionsForArea,
   type ActionsDataset,
 } from '../src/lib/v2Analysis';
@@ -285,5 +290,121 @@ describe('Step 3 pipeline reconciliation: Combine, Priority Finder & Actions', (
     ).map((r) => r.id);
     expect(coldHits).toContain('cold_homes_act_first');
     expect(coldHits).not.toContain('cold_homes_needs_other');
+  });
+
+  it('produces accurate Part B Top 10 rankings, live result sentences, bivariate explanations & Area Card 2-line summaries', () => {
+    const names = JSON.parse(
+      fs.readFileSync(path.resolve('public/data/names.json'), 'utf8')
+    ) as string[];
+
+    // 1. Bivariate Polluted & Noisy -> result sentence + Top 10 Both high
+    const pnBiv = evaluateCombineLayers(
+      { kind: 'condition', key: 'pm25' },
+      { kind: 'condition', key: 'noise_55db' },
+      'bivariate',
+      'per_person',
+      decodedAreas,
+      meta,
+      decodedCond,
+      condMeta,
+      cache
+    );
+    expect(pnBiv.mode).toBe('bivariate');
+    if (pnBiv.mode === 'bivariate') {
+      const cell8 = describeBivariateCell(8, pnBiv, meta, condMeta);
+      expect(cell8.title).toBe('Both high');
+      expect(cell8.sentence).toBe(
+        `${pnBiv.cellAreas[8].toLocaleString('en-GB')} neighbourhoods in England are both noisy and polluted.`
+      );
+      const top10 = getTop10CombineCellAreas(pnBiv, decodedAreas, meta, condMeta, names, 8, 10);
+      expect(top10.entries).toHaveLength(10);
+      expect(top10.sortedByText).toMatch(/Sorted by/i);
+      for (const e of top10.entries) {
+        expect(pnBiv.areaCells[e.idx]).toBe(8);
+      }
+    }
+
+    // 2. Priority Cold homes -> 1,359 Act first + Top 10 strictly inside Act first and descending by fuel poverty
+    const coldSpec = condMeta.priorityIssues.find((p) => p.id === 'cold_homes')!;
+    const coldPriority = evaluatePriorityFinder(
+      'cold_homes',
+      coldSpec.pressureTopThird,
+      coldSpec.gainTopThirdGbp,
+      decodedAreas,
+      meta,
+      decodedCond,
+      cache
+    );
+    const priorityTop10 = getTop10PriorityAreas(
+      coldPriority,
+      condMeta,
+      decodedAreas,
+      meta,
+      names,
+      'act_first',
+      10
+    );
+    expect(priorityTop10.entries).toHaveLength(10);
+    for (let k = 0; k < priorityTop10.entries.length; k++) {
+      const idx = priorityTop10.entries[k].idx;
+      expect(coldPriority.areaGroups[idx]).toBe(0);
+      if (k > 0) {
+        const prevIdx = priorityTop10.entries[k - 1].idx;
+        expect(decodedCond.fuelPoverty[prevIdx]).toBeGreaterThanOrEqual(
+          decodedCond.fuelPoverty[idx]
+        );
+      }
+    }
+
+    const coldSentence = computeLiveResultSentence({
+      showStartScreen: false,
+      searchPromptMode: false,
+      selectedAreaIdx: null,
+      workspaceTab: 'priority',
+      layerDomain: 'cobens',
+      activeCobensKey: 'sum',
+      cobensUnit: 'per_person',
+      activeConditionKey: 'pm25',
+      incomeFilter: 'all',
+      combineResult: pnBiv,
+      bivariateCellHover: null,
+      bivariateCellFilter: null,
+      priorityResult: coldPriority,
+      priorityGroupFilter: 'all',
+      meta,
+      condMeta,
+      names,
+      decodedAreas,
+      decodedCond,
+      quantileSpec: null,
+    });
+    expect(coldSentence).toContain(
+      `${coldSpec.counts.actFirst.toLocaleString('en-GB')} neighbourhoods in England should fix cold homes first`
+    );
+
+    // 3. AreaCard 2-line quick summary when no issue applies vs Camden 021B with actions
+    const noIssueSummary = computeAreaQuickSummary({
+      isEngland: true,
+      hasCobensData: true,
+      netPerPersonTrue: 1200,
+      condRows: [
+        { key: 'pm25', label: 'Fine particles', value: 5.5, median: 7.0, verdict: 'Lowest third' },
+      ],
+      actFirstIssues: [],
+      matchedActions: [],
+    });
+    expect(noIssueSummary.issueLine).toMatch(/No major current issue/i);
+    expect(noIssueSummary.optionLine).toMatch(/No verified action rule applies/i);
+
+    const glasgowSummary = computeAreaQuickSummary({
+      isEngland: false,
+      hasCobensData: true,
+      netPerPersonTrue: 1800,
+      condRows: [],
+      actFirstIssues: [],
+      matchedActions: [],
+    });
+    expect(glasgowSummary.issueLine).toMatch(/not yet added outside England/i);
+    expect(glasgowSummary.optionLine).toMatch(/England only/i);
   });
 });

@@ -1,9 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { useAtlasV2Store } from '../lib/atlasV2Store';
 import { formatConditionThreshold, formatResidentsCount } from '../lib/formatters';
-import type { PriorityIssueId } from '../lib/v2Analysis';
+import { getTop10PriorityAreas, type PriorityIssueId } from '../lib/v2Analysis';
+import TopTenList from './TopTenList';
 
 const ISSUE_TABS: Array<{ id: PriorityIssueId; label: string }> = [
   { id: 'air_pm25', label: 'PM2.5' },
@@ -14,7 +15,10 @@ const ISSUE_TABS: Array<{ id: PriorityIssueId; label: string }> = [
 
 export default function PriorityPanel() {
   const ready = useAtlasV2Store((s) => s.ready);
+  const meta = useAtlasV2Store((s) => s.meta);
   const condMeta = useAtlasV2Store((s) => s.condMeta);
+  const names = useAtlasV2Store((s) => s.names);
+  const decodedAreas = useAtlasV2Store((s) => s.decodedAreas);
   const priorityIssue = useAtlasV2Store((s) => s.priorityIssue);
   const priorityPressureCutoff = useAtlasV2Store((s) => s.priorityPressureCutoff);
   const priorityGainCutoffGbp = useAtlasV2Store((s) => s.priorityGainCutoffGbp);
@@ -25,6 +29,17 @@ export default function PriorityPanel() {
   const setPriorityCutoffs = useAtlasV2Store((s) => s.setPriorityCutoffs);
   const resetPriorityCutoffs = useAtlasV2Store((s) => s.resetPriorityCutoffs);
   const setPriorityGroupFilter = useAtlasV2Store((s) => s.setPriorityGroupFilter);
+  const selectArea = useAtlasV2Store((s) => s.selectArea);
+
+  const [showHighSettings, setShowHighSettings] = useState(false);
+
+  const activeTopGroup = priorityGroupFilter === 'all' ? 'act_first' : priorityGroupFilter;
+  const topTen = useMemo(() => {
+    if (!priorityResult || !condMeta || !decodedAreas || !meta || !names) {
+      return { sortedByText: '', entries: [] };
+    }
+    return getTop10PriorityAreas(priorityResult, condMeta, decodedAreas, meta, names, activeTopGroup, 10);
+  }, [priorityResult, condMeta, decodedAreas, meta, names, activeTopGroup]);
 
   if (!ready || !condMeta || !priorityResult) {
     return <div className="p-5 text-sm text-muted">Loading priority finder…</div>;
@@ -32,6 +47,7 @@ export default function PriorityPanel() {
 
   const issueSpec = condMeta.priorityIssues.find((p) => p.id === priorityIssue)!;
   const pressCol = condMeta.columns.find((c) => c.key === issueSpec.pressureKey)!;
+  const benefitLabel = issueSpec.gainLabel.replace(/gain/gi, 'benefit');
 
   const isDefault =
     Math.abs(priorityPressureCutoff - issueSpec.pressureTopThird) < 0.05 &&
@@ -51,12 +67,15 @@ export default function PriorityPanel() {
         ? 3000
         : 1500;
 
+  const activeGroupLabel =
+    priorityResult.groups.find((g) => g.id === activeTopGroup)?.label ?? 'Act first';
+
   return (
     <div className="space-y-4 p-4 md:p-5">
       <div className="text-xs text-muted">
         <span className="font-semibold text-ink">England only (33,755 areas).</span> Crosses today&apos;s
-        measured pressure with 2025–2050 modelled gain. Wales, Scotland &amp; Northern Ireland keep 2025–2050
-        figures without condition baselines.
+        measured pressure with 2025–2050 modelled benefit. Wales, Scotland &amp; Northern Ireland keep
+        2025–2050 figures without condition baselines.
       </div>
 
       {/* Issue Selector: PM2.5 | NO2 | Noise | Cold homes */}
@@ -84,111 +103,135 @@ export default function PriorityPanel() {
         </div>
         <p className="mt-1.5 text-[11px] text-muted">
           Pairing <span className="font-medium text-ink">{issueSpec.pressureLabel}</span> with{' '}
-          <span className="font-medium text-ink">{issueSpec.gainLabel}</span> (per person).
-          {priorityIssue === 'noise' && ' 55 dB cut-off · combined transport noise only.'}
+          <span className="font-medium text-ink">{benefitLabel}</span> (per person).
+          {priorityIssue === 'noise' && ' 55 dB level · combined transport noise only.'}
         </p>
       </div>
 
-      {/* Adjustable Cut-offs with Reset */}
-      <div className="space-y-3 rounded border border-line bg-ground p-3.5 text-xs">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-ink">Cut-off values (&ldquo;high&rdquo; threshold)</span>
+      {/* Collapsible "Change what counts as high" controls (hidden by default) */}
+      <div className="rounded border border-line bg-ground p-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-[11px] text-muted tabular-nums">
+            <span className="font-semibold text-ink">What counts as high:</span>{' '}
+            {formatConditionThreshold(priorityPressureCutoff, issueSpec.pressureKey)}+ and £
+            {Math.round(priorityGainCutoffGbp).toLocaleString('en-GB')}+/person
+          </div>
           <button
             type="button"
-            disabled={isDefault}
-            onClick={resetPriorityCutoffs}
-            className="text-[11px] font-medium text-action underline underline-offset-2 disabled:text-muted disabled:no-underline"
+            aria-expanded={showHighSettings}
+            onClick={() => setShowHighSettings((v) => !v)}
+            className="shrink-0 font-medium text-action underline underline-offset-2"
           >
-            Reset to top third
+            {showHighSettings ? 'Hide controls' : 'Change what counts as high'}
           </button>
         </div>
 
-        {/* Pressure cut-off */}
-        <div>
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="priority-pressure-cut" className="text-ink">
-              Current pressure ({issueSpec.pressureUnit})
-            </label>
-            <div className="flex items-center gap-1 tabular-nums">
-              <span className="text-muted">&ge;</span>
-              <input
-                id="priority-pressure-cut"
-                type="number"
-                step={pStep}
-                min={pressCol.min}
-                max={pressCol.max}
-                value={Number(priorityPressureCutoff.toFixed(1))}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (Number.isFinite(val)) {
-                    setPriorityCutoffs(val, priorityGainCutoffGbp);
-                  }
-                }}
-                className="w-20 rounded border border-line bg-panel px-2 py-1 text-right text-xs font-semibold text-ink"
-              />
+        {showHighSettings && (
+          <div className="mt-3 space-y-3 border-t border-line pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-ink">What counts as high</span>
+              <button
+                type="button"
+                disabled={isDefault}
+                onClick={resetPriorityCutoffs}
+                className="text-[11px] font-medium text-action underline underline-offset-2 disabled:text-muted disabled:no-underline"
+              >
+                Reset to top third
+              </button>
             </div>
-          </div>
-          <input
-            type="range"
-            aria-label="Current pressure cut-off slider"
-            min={pressCol.min}
-            max={pressCol.p98}
-            step={pStep}
-            value={Math.min(pressCol.p98, Math.max(pressCol.min, priorityPressureCutoff))}
-            onChange={(e) =>
-              setPriorityCutoffs(Number(e.target.value), priorityGainCutoffGbp)
-            }
-            className="mt-1.5 w-full accent-pressure"
-          />
-          <div className="flex justify-between text-[10px] tabular-nums text-muted">
-            <span>Default top third: {formatConditionThreshold(issueSpec.pressureTopThird, issueSpec.pressureKey)}</span>
-            <span>Typical area: {formatConditionThreshold(pressCol.median, issueSpec.pressureKey)}</span>
-          </div>
-        </div>
 
-        {/* Gain cut-off */}
-        <div className="border-t border-line pt-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="priority-gain-cut" className="text-ink">
-              Modelled gain (£ per person)
-            </label>
-            <div className="flex items-center gap-1 tabular-nums">
-              <span className="text-muted">&ge; £</span>
+            {/* Pressure threshold */}
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="priority-pressure-cut" className="text-ink">
+                  Current pressure ({issueSpec.pressureUnit})
+                </label>
+                <div className="flex items-center gap-1 tabular-nums">
+                  <span className="text-muted">&ge;</span>
+                  <input
+                    id="priority-pressure-cut"
+                    type="number"
+                    step={pStep}
+                    min={pressCol.min}
+                    max={pressCol.max}
+                    value={Number(priorityPressureCutoff.toFixed(1))}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val)) {
+                        setPriorityCutoffs(val, priorityGainCutoffGbp);
+                      }
+                    }}
+                    className="w-20 rounded border border-line bg-panel px-2 py-1 text-right text-xs font-semibold text-ink"
+                  />
+                </div>
+              </div>
               <input
-                id="priority-gain-cut"
-                type="number"
-                step={10}
-                min={0}
-                max={5000}
-                value={Math.round(priorityGainCutoffGbp)}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (Number.isFinite(val)) {
-                    setPriorityCutoffs(priorityPressureCutoff, val);
-                  }
-                }}
-                className="w-20 rounded border border-line bg-panel px-2 py-1 text-right text-xs font-semibold text-ink"
+                type="range"
+                aria-label="What counts as high for current pressure"
+                min={pressCol.min}
+                max={pressCol.p98}
+                step={pStep}
+                value={Math.min(pressCol.p98, Math.max(pressCol.min, priorityPressureCutoff))}
+                onChange={(e) =>
+                  setPriorityCutoffs(Number(e.target.value), priorityGainCutoffGbp)
+                }
+                className="mt-1.5 w-full accent-pressure"
               />
+              <div className="flex justify-between text-[10px] tabular-nums text-muted">
+                <span>
+                  Default top third: {formatConditionThreshold(issueSpec.pressureTopThird, issueSpec.pressureKey)}
+                </span>
+                <span>
+                  Typical area: {formatConditionThreshold(pressCol.median, issueSpec.pressureKey)}
+                </span>
+              </div>
+            </div>
+
+            {/* Benefit threshold */}
+            <div className="border-t border-line pt-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="priority-gain-cut" className="text-ink">
+                  Modelled benefit (£ per person)
+                </label>
+                <div className="flex items-center gap-1 tabular-nums">
+                  <span className="text-muted">&ge; £</span>
+                  <input
+                    id="priority-gain-cut"
+                    type="number"
+                    step={10}
+                    min={0}
+                    max={5000}
+                    value={Math.round(priorityGainCutoffGbp)}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val)) {
+                        setPriorityCutoffs(priorityPressureCutoff, val);
+                      }
+                    }}
+                    className="w-20 rounded border border-line bg-panel px-2 py-1 text-right text-xs font-semibold text-ink"
+                  />
+                </div>
+              </div>
+              <input
+                type="range"
+                aria-label="What counts as high for modelled benefit"
+                min={0}
+                max={maxGainSlider}
+                step={10}
+                value={Math.min(maxGainSlider, Math.max(0, priorityGainCutoffGbp))}
+                onChange={(e) =>
+                  setPriorityCutoffs(priorityPressureCutoff, Number(e.target.value))
+                }
+                className="mt-1.5 w-full accent-action"
+              />
+              <div className="flex justify-between text-[10px] tabular-nums text-muted">
+                <span>
+                  Default top third: £{Math.round(issueSpec.gainTopThirdGbp).toLocaleString('en-GB')} per person
+                </span>
+              </div>
             </div>
           </div>
-          <input
-            type="range"
-            aria-label="Modelled gain cut-off slider"
-            min={0}
-            max={maxGainSlider}
-            step={10}
-            value={Math.min(maxGainSlider, Math.max(0, priorityGainCutoffGbp))}
-            onChange={(e) =>
-              setPriorityCutoffs(priorityPressureCutoff, Number(e.target.value))
-            }
-            className="mt-1.5 w-full accent-action"
-          />
-          <div className="flex justify-between text-[10px] tabular-nums text-muted">
-            <span>
-              Default top third: £{Math.round(issueSpec.gainTopThirdGbp).toLocaleString('en-GB')} per person
-            </span>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Four Named Groups with Area Counts & Residents */}
@@ -247,6 +290,14 @@ export default function PriorityPanel() {
           <span className="font-medium text-ink">Act first</span> counts across issues.
         </p>
       </div>
+
+      {/* Top 10 List next to the map */}
+      <TopTenList
+        title={`Top 10 · ${activeGroupLabel}`}
+        sortedByText={topTen.sortedByText}
+        entries={topTen.entries}
+        onSelectArea={(idx) => selectArea(idx, true)}
+      />
     </div>
   );
 }

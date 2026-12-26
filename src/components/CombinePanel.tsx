@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { CONDITION_GROUPS, useAtlasV2Store } from '../lib/atlasV2Store';
 import {
   formatConditionThreshold,
@@ -14,8 +14,11 @@ import {
   BIVARIATE_COLORS,
   BIVARIATE_MONEY_KEYS,
   COMBINE_PRESETS,
+  describeBivariateCell,
+  getTop10CombineCellAreas,
   type LayerRef,
 } from '../lib/v2Analysis';
+import TopTenList from './TopTenList';
 
 function serializeLayerRef(ref: LayerRef): string {
   return `${ref.kind}:${ref.key}`;
@@ -33,12 +36,15 @@ export default function CombinePanel() {
   const ready = useAtlasV2Store((s) => s.ready);
   const meta = useAtlasV2Store((s) => s.meta);
   const condMeta = useAtlasV2Store((s) => s.condMeta);
+  const names = useAtlasV2Store((s) => s.names);
+  const decodedAreas = useAtlasV2Store((s) => s.decodedAreas);
   const cobensUnit = useAtlasV2Store((s) => s.cobensUnit);
 
   const combineMode = useAtlasV2Store((s) => s.combineMode);
   const combineLayerA = useAtlasV2Store((s) => s.combineLayerA);
   const combineLayerB = useAtlasV2Store((s) => s.combineLayerB);
   const bivariateCellFilter = useAtlasV2Store((s) => s.bivariateCellFilter);
+  const bivariateCellHover = useAtlasV2Store((s) => s.bivariateCellHover);
   const combineResult = useAtlasV2Store((s) => s.combineResult);
 
   const setCombineMode = useAtlasV2Store((s) => s.setCombineMode);
@@ -46,7 +52,16 @@ export default function CombinePanel() {
   const setCombineLayerB = useAtlasV2Store((s) => s.setCombineLayerB);
   const applyCombinePreset = useAtlasV2Store((s) => s.applyCombinePreset);
   const setBivariateCellFilter = useAtlasV2Store((s) => s.setBivariateCellFilter);
+  const setBivariateCellHover = useAtlasV2Store((s) => s.setBivariateCellHover);
   const setCobensUnit = useAtlasV2Store((s) => s.setCobensUnit);
+  const selectArea = useAtlasV2Store((s) => s.selectArea);
+
+  const topTenBothHigh = useMemo(() => {
+    if (!combineResult || combineResult.mode !== 'bivariate' || !decodedAreas || !meta || !names) {
+      return { sortedByText: '', entries: [] };
+    }
+    return getTop10CombineCellAreas(combineResult, decodedAreas, meta, condMeta, names, 8, 10);
+  }, [combineResult, decodedAreas, meta, condMeta, names]);
 
   if (!ready || !meta || !condMeta || !combineResult) {
     return <div className="p-5 text-sm text-muted">Loading combine tools…</div>;
@@ -94,12 +109,12 @@ export default function CombinePanel() {
       : `${formatGbpPerPerson(val, false)} per person`;
   };
 
-  const activeCell = bivariateCellFilter;
-  const displayCellIdx = activeCell !== null ? activeCell : 8; // default highlight callout shows Both high (index 8)
-  const displayCol = displayCellIdx % 3;
-  const displayRow = Math.floor(displayCellIdx / 3);
-  const thirdLabelWord = (t: number) =>
-    t === 2 ? 'highest third' : t === 1 ? 'middle third' : 'lowest third';
+  const activeCell = bivariateCellHover ?? bivariateCellFilter;
+  const displayCellIdx = activeCell !== null ? activeCell : 8;
+  const cellSummary =
+    combineResult.mode === 'bivariate'
+      ? describeBivariateCell(displayCellIdx, combineResult, meta, condMeta)
+      : null;
 
   return (
     <div className="space-y-4 p-4 md:p-5">
@@ -134,7 +149,7 @@ export default function CombinePanel() {
         </div>
         <p className="mt-1.5 text-[11px] text-muted">
           {combineMode === 'total'
-            ? 'Adds two 2025–2050 money layers together across the UK. Switch to "Where both are high" to cross conditions with gains.'
+            ? 'Adds two 2025–2050 money layers together across the UK. Switch to "Where both are high" to cross conditions with benefits.'
             : 'Crosses any two layers by lowest, middle, and highest thirds—two conditions, two money layers, or one of each.'}
         </p>
       </div>
@@ -286,7 +301,7 @@ export default function CombinePanel() {
           </div>
 
           <div className="text-[11px] text-muted">
-            Click any cell to isolate those places on the map.
+            Hover a square to preview those places on the map, or click to lock your filter.
           </div>
 
           {/* 3x3 Interactive Bivariate Grid (Top row = Highest third of Layer B) */}
@@ -298,7 +313,10 @@ export default function CombinePanel() {
             </div>
 
             <div className="flex-1">
-              <div className="grid grid-cols-3 gap-1">
+              <div
+                className="grid grid-cols-3 gap-1"
+                onMouseLeave={() => setBivariateCellHover(null)}
+              >
                 {[2, 1, 0].map((row) =>
                   [0, 1, 2].map((col) => {
                     const cellIdx = row * 3 + col;
@@ -308,11 +326,15 @@ export default function CombinePanel() {
                         ? ((count / combineResult.totalAreasInScope) * 100).toFixed(1)
                         : '0.0';
                     const selected = bivariateCellFilter === cellIdx;
+                    const hovered = bivariateCellHover === cellIdx;
                     const darkBg = row === 2 || col === 2;
                     return (
                       <button
                         key={cellIdx}
                         type="button"
+                        onMouseEnter={() => setBivariateCellHover(cellIdx)}
+                        onFocus={() => setBivariateCellHover(cellIdx)}
+                        onBlur={() => setBivariateCellHover(null)}
                         onClick={() =>
                           setBivariateCellFilter(selected ? null : cellIdx)
                         }
@@ -321,7 +343,9 @@ export default function CombinePanel() {
                         className={`flex flex-col items-center justify-center rounded border px-1 py-2 tabular-nums ${
                           selected
                             ? 'ring-2 ring-ink ring-offset-1 border-ink'
-                            : 'border-line/80 hover:border-ink'
+                            : hovered
+                              ? 'border-ink ring-1 ring-ink'
+                              : 'border-line/80 hover:border-ink'
                         } ${darkBg ? 'text-white' : 'text-ink'}`}
                       >
                         <span className="text-xs font-semibold leading-none">
@@ -341,50 +365,50 @@ export default function CombinePanel() {
             </div>
           </div>
 
-          {/* Active cell or "Both high" callout in plain words */}
-          <div className="rounded border border-line bg-panel p-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-ink">
-                <span
-                  className="inline-block h-3 w-3 shrink-0 rounded-xs border border-line"
-                  style={{ backgroundColor: BIVARIATE_COLORS[displayCellIdx] }}
-                />
-                <span>
-                  {displayCellIdx === 8
-                    ? 'Both high'
-                    : displayCellIdx === 2
-                      ? `Only ${infoA.shortLabel} high`
-                      : displayCellIdx === 6
-                        ? `Only ${infoB.shortLabel} high`
-                        : `${infoA.shortLabel} (${thirdLabelWord(displayCol)}) × ${infoB.shortLabel} (${thirdLabelWord(displayRow)})`}
-                </span>
+          {/* Active or Hovered Cell Callout */}
+          {cellSummary && (
+            <div className="rounded border border-line bg-panel p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold text-ink">
+                  <span
+                    className="inline-block h-3 w-3 shrink-0 rounded-xs border border-line"
+                    style={{ backgroundColor: BIVARIATE_COLORS[displayCellIdx] }}
+                  />
+                  <span>{cellSummary.title}</span>
+                </div>
+                {bivariateCellFilter !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setBivariateCellFilter(null)}
+                    className="text-[11px] font-medium text-action underline underline-offset-2"
+                  >
+                    Show all 9
+                  </button>
+                )}
               </div>
-              {activeCell !== null && (
-                <button
-                  type="button"
-                  onClick={() => setBivariateCellFilter(null)}
-                  className="text-[11px] font-medium text-action underline underline-offset-2"
-                >
-                  Show all 9
-                </button>
-              )}
+              <p className="mt-1 text-[11px] text-ink">{cellSummary.sentence}</p>
+              <div className="mt-1 tabular-nums text-[11px] text-muted">
+                {formatResidentsCount(combineResult.cellResidents[displayCellIdx])} residents · what counts as high:{' '}
+                {infoA.shortLabel} {formatBreak(combineLayerA, combineResult.breaksA[2])} and{' '}
+                {infoB.shortLabel} {formatBreak(combineLayerB, combineResult.breaksB[2])}
+              </div>
             </div>
-            <div className="mt-1 tabular-nums text-[11px] text-muted">
-              <span className="font-semibold text-ink">
-                {combineResult.cellAreas[displayCellIdx].toLocaleString('en-GB')} areas
-              </span>{' '}
-              · {formatResidentsCount(combineResult.cellResidents[displayCellIdx])} residents
-            </div>
-            <div className="mt-1 text-[10px] text-muted">
-              Top third starts at {infoA.shortLabel} {formatBreak(combineLayerA, combineResult.breaksA[2])} and{' '}
-              {infoB.shortLabel} {formatBreak(combineLayerB, combineResult.breaksB[2])}.
-            </div>
-          </div>
+          )}
 
           {combineResult.scope === 'england' && (
             <p className="text-[11px] text-muted">
               Wales, Scotland &amp; Northern Ireland keep 2025–2050 estimates and show Condition data not yet added.
             </p>
+          )}
+
+          {/* Top 10 for Both high */}
+          {(bivariateCellFilter === null || bivariateCellFilter === 8) && (
+            <TopTenList
+              title="Top 10 · Both high"
+              sortedByText={topTenBothHigh.sortedByText}
+              entries={topTenBothHigh.entries}
+              onSelectArea={(idx) => selectArea(idx, true)}
+            />
           )}
         </div>
       )}
