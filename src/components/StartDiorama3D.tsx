@@ -1,32 +1,119 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import type { DecodedDem, DemMeta } from '../lib/demCodec';
+import type { DecodedDem, DemBounds, DemMeta } from '../lib/demCodec';
 
-// Height scale: 1185.9m peak -> ~0.64 world units (moderate 12x vertical exaggeration, stated in UI)
-const HEIGHT_SCALE = 0.00054;
+// 7x vertical exaggeration: 1185.9m peak -> ~0.37 world units (stated in UI note)
+const HEIGHT_SCALE = 0.000315;
 const SUN_DIR = new THREE.Vector3(-0.62, 0.42, 0.66).normalize();
+const HORIZON_COLOR = '#ECF2F5';
 
-const CITY_LABEL_OFFSETS: Record<string, [number, number, number]> = {
-  London: [0.35, 0.16, 0.12],
-  Manchester: [0.05, 0.16, -0.05],
-  Birmingham: [0.22, 0.16, 0.12],
-  Edinburgh: [0.68, 0.16, -0.22],
-  Glasgow: [-0.62, 0.16, 0.14],
-  Cardiff: [-0.36, 0.16, 0.16],
-  Belfast: [-0.52, 0.16, -0.08],
-};
+const TERRAIN_VERTEX_SHADER = /* glsl */ `
+  attribute float aRegion;
+  attribute float aElev;
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+  varying float vRegion;
+  varying float vElev;
+
+  void main() {
+    vUv = uv;
+    vRegion = aRegion;
+    vElev = aElev;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const TERRAIN_FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uReliefTex;
+  uniform vec3 uSunDir;
+  uniform vec3 uHorizonColor;
+  uniform float uFogStart;
+  uniform float uFogEnd;
+
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+  varying float vRegion;
+  varying float vElev;
+
+  void main() {
+    // Discard pure sea pixels cleanly so coastline sits crisply on the ocean plane
+    if (vRegion < 0.25) discard;
+
+    vec3 rel = texture2D(uReliefTex, vUv).rgb;
+    float nx = rel.r * 2.0 - 1.0;
+    float nz = rel.g * 2.0 - 1.0;
+    float ny = sqrt(max(0.0, 1.0 - nx * nx - nz * nz));
+    vec3 n = normalize(vec3(nx, ny, nz));
+    float slope = 1.0 - n.y;
+    float hillshade = rel.b;
+
+    vec3 baseColor;
+    if (vRegion < 0.75) {
+      // Muted grey relief for Ireland and Isle of Man
+      float hn = clamp(vElev / 800.0, 0.0, 1.0);
+      vec3 irLow = vec3(0.70, 0.72, 0.73);
+      vec3 irHigh = vec3(0.56, 0.58, 0.60);
+      baseColor = mix(irLow, irHigh, smoothstep(0.0, 0.85, hn));
+      baseColor = mix(baseColor, vec3(0.49, 0.51, 0.53), smoothstep(0.08, 0.35, slope));
+    } else {
+      // Natural British Isles height + slope colours
+      float hn = clamp(vElev / 920.0, 0.0, 1.0);
+      vec3 cShore = vec3(0.56, 0.63, 0.45);
+      vec3 cLow = vec3(0.42, 0.56, 0.32);
+      vec3 cMid = vec3(0.47, 0.55, 0.34);
+      vec3 cUpland = vec3(0.52, 0.51, 0.36);
+      vec3 cMoor = vec3(0.47, 0.43, 0.34);
+      vec3 cRock = vec3(0.43, 0.41, 0.39);
+      vec3 cPeak = vec3(0.59, 0.58, 0.56);
+
+      if (vElev < 8.0) {
+        baseColor = mix(cShore, cLow, clamp(vElev / 8.0, 0.0, 1.0));
+      } else if (hn < 0.16) {
+        baseColor = mix(cLow, cMid, hn / 0.16);
+      } else if (hn < 0.36) {
+        baseColor = mix(cMid, cUpland, (hn - 0.16) / 0.20);
+      } else if (hn < 0.62) {
+        baseColor = mix(cUpland, cMoor, (hn - 0.36) / 0.26);
+      } else {
+        baseColor = mix(cMoor, cRock, clamp((hn - 0.62) / 0.30, 0.0, 1.0));
+      }
+
+      // Exposed rock on steeper Highland / Snowdonia / Lake District / Pennine faces
+      baseColor = mix(baseColor, cRock, smoothstep(0.04, 0.28, slope) * smoothstep(35.0, 160.0, vElev) * 0.85);
+      baseColor = mix(baseColor, cPeak, smoothstep(680.0, 1080.0, vElev) * 0.42);
+    }
+
+    // Combine real-time directional diffuse (normal map) with baked multi-azimuth hillshade
+    float ndl = max(0.0, dot(n, uSunDir));
+    float shade = mix(0.52, 1.18, clamp(hillshade * 0.62 + (0.28 + ndl * 0.72) * 0.38, 0.0, 1.0));
+
+    // Gentle sky ambient cool-warm split
+    vec3 warmSun = vec3(1.04, 0.99, 0.91);
+    vec3 coolShadow = vec3(0.84, 0.90, 0.94);
+    vec3 lightTint = mix(coolShadow, warmSun, clamp(ndl * 1.15, 0.0, 1.0));
+    vec3 col = baseColor * shade * lightTint;
+
+    // Very soft atmospheric perspective far beyond the Isles toward the light horizon
+    float dist = length(cameraPosition - vWorldPos);
+    float fogFactor = smoothstep(uFogStart, uFogEnd, dist) * 0.45;
+    col = mix(col, uHorizonColor, fogFactor);
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
 
 const OCEAN_VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform int uWaveCount;
   varying vec3 vWorldPos;
   varying vec3 vWaveNormal;
-  varying vec2 vCoastUv;
 
   vec3 gerstnerWave(vec4 wave, vec3 p, inout vec3 tangent, inout vec3 binormal) {
     float steepness = wave.z;
@@ -34,7 +121,7 @@ const OCEAN_VERTEX_SHADER = /* glsl */ `
     float k = 6.2831853 / wavelength;
     float c = sqrt(9.8 / k);
     vec2 d = normalize(wave.xy);
-    float f = k * (dot(d, p.xz) - c * uTime * 0.42);
+    float f = k * (dot(d, p.xz) - c * uTime * 0.45);
     float a = steepness / k;
 
     tangent += vec3(
@@ -55,15 +142,14 @@ const OCEAN_VERTEX_SHADER = /* glsl */ `
     vec3 tangent = vec3(1.0, 0.0, 0.0);
     vec3 binormal = vec3(0.0, 0.0, 1.0);
 
-    // Calm layered Gerstner swells (fewer waves on mobile via uWaveCount)
     vec3 offset = vec3(0.0);
-    offset += gerstnerWave(vec4(0.85, 0.52, 0.028, 3.8), p, tangent, binormal);
-    offset += gerstnerWave(vec4(-0.42, 0.90, 0.022, 2.3), p, tangent, binormal);
+    offset += gerstnerWave(vec4(0.86, 0.51, 0.036, 3.2), p, tangent, binormal);
+    offset += gerstnerWave(vec4(-0.45, 0.89, 0.028, 1.9), p, tangent, binormal);
     if (uWaveCount >= 3) {
-      offset += gerstnerWave(vec4(0.32, -0.94, 0.016, 1.5), p, tangent, binormal);
+      offset += gerstnerWave(vec4(0.28, -0.96, 0.020, 1.25), p, tangent, binormal);
     }
     if (uWaveCount >= 4) {
-      offset += gerstnerWave(vec4(-0.92, -0.38, 0.012, 0.95), p, tangent, binormal);
+      offset += gerstnerWave(vec4(-0.91, -0.41, 0.014, 0.82), p, tangent, binormal);
     }
 
     p += offset;
@@ -71,7 +157,6 @@ const OCEAN_VERTEX_SHADER = /* glsl */ `
     vec4 wp = modelMatrix * vec4(p, 1.0);
     vWorldPos = wp.xyz;
     vWaveNormal = normalize(mat3(modelMatrix) * normal);
-    vCoastUv = uv;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -81,215 +166,213 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uCoastTex;
   uniform vec2 uDemHalfSize;
   uniform vec3 uSunDir;
-  uniform vec3 uSkyColor;
+  uniform vec3 uHorizonColor;
+  uniform float uFogStart;
+  uniform float uFogEnd;
 
   varying vec3 vWorldPos;
   varying vec3 vWaveNormal;
-  varying vec2 vCoastUv;
 
   float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
     return fract(p.x * p.y);
   }
 
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+
+  // Two-scale analytical wave normal perturbation so rolling swells read unmistakably in a still frame
+  vec2 waveSlopeAt(vec2 xz, float t, float camDist) {
+    float farDamp = 1.0 - smoothstep(22.0, 75.0, camDist);
+
+    // Primary coherent Atlantic swell bands (broad enough to read across the full-UK framing)
+    float w1 = cos(dot(xz, vec2(1.05, 0.62)) - t * 0.85) * 0.42;
+    float w2 = cos(dot(xz, vec2(0.58, 1.28)) - t * 1.05) * 0.30;
+    float w3 = cos(dot(xz, vec2(-0.78, 1.52)) - t * 0.92) * 0.20;
+    vec2 gradMed =
+      vec2(1.05, 0.62) * w1 +
+      vec2(0.58, 1.28) * w2 +
+      vec2(-0.78, 1.52) * w3;
+
+    // Fine wind-chop ripple band (scaled down smoothly with distance)
+    float f1 = cos(dot(xz, vec2(3.4, 2.0)) - t * 1.45) * 0.14;
+    float f2 = cos(dot(xz, vec2(-2.7, 4.1)) - t * 1.25) * 0.11;
+    float f3 = cos(dot(xz, vec2(4.9, -2.6)) + t * 1.68) * 0.08;
+    vec2 gradFine =
+      (vec2(3.4, 2.0) * f1 +
+       vec2(-2.7, 4.1) * f2 +
+       vec2(4.9, -2.6) * f3) * (0.40 + 0.60 * farDamp);
+
+    return (gradMed * 0.45 + gradFine * 0.18);
+  }
+
   void main() {
-    // Map ocean plane world XZ into DEM coastline distance texture UV
     vec2 demUv = vec2(
       (vWorldPos.x + uDemHalfSize.x) / (uDemHalfSize.x * 2.0),
       1.0 - (vWorldPos.z + uDemHalfSize.y) / (uDemHalfSize.y * 2.0)
     );
+    float inBounds = step(0.0, demUv.x) * step(demUv.x, 1.0) * step(0.0, demUv.y) * step(demUv.y, 1.0);
+    float coast = mix(1.0, texture2D(uCoastTex, clamp(demUv, 0.0, 1.0)).r, inBounds);
 
-    float inDem = step(0.0, demUv.x) * step(demUv.x, 1.0) * step(0.0, demUv.y) * step(demUv.y, 1.0);
-    float rawDist = mix(1.0, texture2D(uCoastTex, clamp(demUv, 0.0, 1.0)).r, inDem);
-
-    // Shallow teal to calm deep blue gradient
-    vec3 shallowCol = vec3(0.32, 0.65, 0.68);
-    vec3 midCol = vec3(0.18, 0.45, 0.56);
-    vec3 deepCol = vec3(0.11, 0.28, 0.42);
-    vec3 waterCol = mix(shallowCol, midCol, smoothstep(0.04, 0.42, rawDist));
-    waterCol = mix(waterCol, deepCol, smoothstep(0.35, 0.95, rawDist));
-
-    // View & Fresnel sky reflection
-    vec3 N = normalize(vWaveNormal);
+    float camDist = length(cameraPosition - vWorldPos);
+    vec2 slope = waveSlopeAt(vWorldPos.xz, uTime, camDist);
+    // Scale wave normal strength smoothly to camera distance
+    float normalBoost = mix(0.85, 1.25, smoothstep(14.0, 42.0, camDist));
+    vec3 N = normalize(vec3(-slope.x * normalBoost, 1.0, -slope.y * normalBoost) + (vWaveNormal - vec3(0.0, 1.0, 0.0)) * 0.6);
     vec3 V = normalize(cameraPosition - vWorldPos);
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);
-    waterCol = mix(waterCol, uSkyColor * 0.95, fresnel * 0.52);
-
-    // Soft diffuse shading from low afternoon sun
-    float diff = max(dot(N, uSunDir), 0.0);
-    waterCol *= (0.76 + 0.30 * diff);
-
-    // Gentle low-sun glints
     vec3 H = normalize(uSunDir + V);
-    float spec = pow(max(dot(N, H), 0.0), 180.0);
-    float broadSpec = pow(max(dot(N, H), 0.0), 28.0);
-    waterCol += vec3(1.0, 0.95, 0.85) * (spec * 0.68 + broadSpec * 0.11);
 
-    // Subtle animated coastal foam hugging the shoreline
-    float ripple = sin(rawDist * 68.0 - uTime * 1.4 + vWorldPos.x * 0.8 + vWorldPos.z * 0.6) * 0.5 + 0.5;
-    float shoreBand = 1.0 - smoothstep(0.005, 0.075, rawDist);
-    float secondaryBand = (1.0 - smoothstep(0.035, 0.125, rawDist)) * smoothstep(0.015, 0.055, rawDist) * ripple * 0.42;
-    float micro = hash21(floor(vWorldPos.xz * 7.5)) * 0.15;
-    float foam = clamp((shoreBand * (0.55 + 0.35 * ripple) + secondaryBand) - micro * 0.4, 0.0, 0.85) * inDem;
-    waterCol = mix(waterCol, vec3(0.93, 0.96, 0.97), foam * 0.78);
+    // Rich darker deep Atlantic/North Sea fading up to shallow coastal teal
+    vec3 deepWater = vec3(0.042, 0.148, 0.238);
+    vec3 midWater = vec3(0.088, 0.268, 0.372);
+    vec3 shallowWater = vec3(0.185, 0.475, 0.540);
+    vec3 waterCol = mix(midWater, deepWater, smoothstep(0.06, 0.48, coast));
+    waterCol = mix(shallowWater, waterCol, smoothstep(0.0, 0.12, coast));
 
-    // Feather far ocean plane gently into the pale coastal horizon
-    float edgeDist = length(vWorldPos.xz);
-    float horizonFade = smoothstep(13.5, 29.0, edgeDist);
-    waterCol = mix(waterCol, uSkyColor, horizonFade);
+    // Distinct crest/trough shading from low sun so waves are unmistakably visible in still frames
+    float waveLight = dot(N, uSunDir);
+    waterCol *= mix(0.62, 1.56, smoothstep(0.16, 0.68, waveLight));
+
+    // Fresnel soft sky reflection (matching light horizon)
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);
+    waterCol = mix(waterCol, uHorizonColor * 0.96, fresnel * 0.30);
+
+    // Warm low-sun specular glints across lit wave faces
+    float specBroad = pow(max(dot(N, H), 0.0), 16.0) * 0.28;
+    float specSharp = pow(max(dot(N, H), 0.0), 96.0) * 0.90;
+    waterCol += vec3(1.0, 0.96, 0.86) * (specBroad + specSharp);
+
+    // Thin, broken, gently animated coastal foam (no solid pale halo)
+    float foamNoiseA = vnoise(vWorldPos.xz * 7.8 + vec2(uTime * 0.16, -uTime * 0.12));
+    float foamNoiseB = vnoise(vWorldPos.xz * 16.5 - vec2(uTime * 0.22, uTime * 0.11));
+    float foamBreak = foamNoiseA * 0.58 + foamNoiseB * 0.42;
+    float pulse = 0.008 * sin(uTime * 1.2 + vWorldPos.x * 2.1 + vWorldPos.z * 1.7);
+    float innerEdge = (1.0 - smoothstep(0.005, 0.040 + pulse, coast)) * smoothstep(0.56, 0.78, foamBreak);
+    float thinLine = (1.0 - smoothstep(0.0, 0.020, abs(coast - (0.040 + pulse)))) * smoothstep(0.64, 0.86, foamBreak) * 0.55;
+    float foam = clamp(innerEdge * 0.92 + thinLine, 0.0, 0.85);
+    waterCol = mix(waterCol, vec3(0.95, 0.98, 0.99), foam);
+
+    // Light horizon blend only far past the Isles (no fog wash over GB/NI, no dark band)
+    float fogFactor = smoothstep(uFogStart, uFogEnd, camDist);
+    waterCol = mix(waterCol, uHorizonColor, fogFactor);
 
     gl_FragColor = vec4(waterCol, 1.0);
   }
 `;
 
-function smoothLandHeights(
-  heightsM: Float32Array,
-  region: Uint8Array,
-  width: number,
-  height: number,
-  passes = 2
-): Float32Array {
-  let cur = Float32Array.from(heightsM);
-  let next = new Float32Array(cur.length);
-
-  for (let pass = 0; pass < passes; pass++) {
-    for (let z = 0; z < height; z++) {
-      for (let x = 0; x < width; x++) {
-        const idx = z * width + x;
-        if (region[idx] === 0) {
-          next[idx] = 0;
-          continue;
-        }
-        let sum = cur[idx] * 4;
-        let w = 4;
-        for (let dz = -1; dz <= 1; dz++) {
-          const nz = z + dz;
-          if (nz < 0 || nz >= height) continue;
-          for (let dx = -1; dx <= 1; dx++) {
-            if (dx === 0 && dz === 0) continue;
-            const nx = x + dx;
-            if (nx < 0 || nx >= width) continue;
-            const nIdx = nz * width + nx;
-            if (region[nIdx] === 0) continue;
-            const weight = dx === 0 || dz === 0 ? 2 : 1;
-            sum += cur[nIdx] * weight;
-            w += weight;
-          }
-        }
-        next[idx] = sum / w;
-      }
-    }
-    const tmp = cur;
-    cur = next;
-    next = tmp;
-  }
-  return cur;
-}
-
 function TerrainMesh({
   dem,
   meta,
-  castShadows,
+  isMobile,
 }: {
   dem: DecodedDem;
   meta: DemMeta;
-  castShadows: boolean;
+  isMobile: boolean;
 }) {
+  const { size, camera } = useThree();
+  const baseDistRef = useRef(28);
+  const reliefTexture = useMemo(() => {
+    const tex = new THREE.Texture(dem.reliefImg);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    return tex;
+  }, [dem.reliefImg]);
+
   const geometry = useMemo(() => {
-    const { width, height, heightsM, region } = dem;
-    const smoothH = smoothLandHeights(heightsM, region, width, height, 2);
-    const geom = new THREE.PlaneGeometry(meta.worldWidth, meta.worldDepth, width - 1, height - 1);
+    const segW = isMobile ? 200 : 320;
+    const segH = isMobile ? 260 : 416;
+    const geom = new THREE.PlaneGeometry(meta.worldWidth, meta.worldDepth, segW, segH);
     geom.rotateX(-Math.PI / 2);
 
     const pos = geom.attributes.position as THREE.BufferAttribute;
     const count = pos.count;
+    const regions = new Float32Array(count);
+    const elevs = new Float32Array(count);
 
-    // 1. Displace vertex heights directly from smoothed Copernicus DEM GLO-30
-    for (let i = 0; i < count; i++) {
-      const reg = region[i];
-      if (reg === 0) {
-        pos.setY(i, -0.09);
-      } else {
-        const h = Math.max(0.018, smoothH[i] * HEIGHT_SCALE + 0.022);
-        pos.setY(i, h);
-      }
-    }
+    const { width, height, heightsM, region } = dem;
+    const cols = segW + 1;
+    const rows = segH + 1;
 
-    // 2. Compute vertex normals for real slope-based colouring
-    geom.computeVertexNormals();
-    const norm = geom.attributes.normal as THREE.BufferAttribute;
-    const colors = new Float32Array(count * 3);
+    for (let r = 0; r < rows; r++) {
+      const v = r / segH;
+      const gy = Math.min(height - 1, Math.round(v * (height - 1)));
+      for (let c = 0; c < cols; c++) {
+        const u = c / segW;
+        const gx = Math.min(width - 1, Math.round(u * (width - 1)));
+        const vIdx = r * cols + c;
+        const dIdx = gy * width + gx;
+        const reg = region[dIdx];
+        const elev = heightsM[dIdx];
 
-    const cShore = new THREE.Color('#9BAE84');
-    const cLowGreen = new THREE.Color('#6D965C');
-    const cMidGreen = new THREE.Color('#809F60');
-    const cUpland = new THREE.Color('#999661');
-    const cMoor = new THREE.Color('#8A795E');
-    const cRock = new THREE.Color('#77756D');
-    const cPeak = new THREE.Color('#A8AAA3');
-    const cIreLow = new THREE.Color('#C4CACD');
-    const cIreHigh = new THREE.Color('#98A0A6');
-    const cSeaBed = new THREE.Color('#477884');
-    const tmp = new THREE.Color();
+        regions[vIdx] = reg === 1 ? 1.0 : reg === 2 ? 0.5 : 0.0;
+        elevs[vIdx] = elev;
 
-    for (let i = 0; i < count; i++) {
-      const reg = region[i];
-      if (reg === 0) {
-        tmp.copy(cSeaBed);
-      } else if (reg === 2) {
-        // Republic of Ireland & Isle of Man in muted grey
-        const hn = Math.min(1, smoothH[i] / 720);
-        tmp.copy(cIreLow).lerp(cIreHigh, hn);
-        const slope = 1 - Math.max(0, norm.getY(i));
-        if (slope > 0.08) {
-          tmp.lerp(cIreHigh, Math.min(0.6, (slope - 0.08) * 3.0));
-        }
-      } else {
-        const elev = smoothH[i];
-        const hn = Math.min(1, elev / 920);
-        const slope = 1 - Math.max(0, norm.getY(i));
-
-        if (elev < 6) {
-          tmp.copy(cShore).lerp(cLowGreen, elev / 6);
-        } else if (hn < 0.2) {
-          tmp.copy(cLowGreen).lerp(cMidGreen, hn / 0.2);
-        } else if (hn < 0.42) {
-          tmp.copy(cMidGreen).lerp(cUpland, (hn - 0.2) / 0.22);
-        } else if (hn < 0.68) {
-          tmp.copy(cUpland).lerp(cMoor, (hn - 0.42) / 0.26);
+        if (reg === 0) {
+          pos.setY(vIdx, -0.06);
         } else {
-          tmp.copy(cMoor).lerp(cRock, Math.min(1, (hn - 0.68) / 0.28));
-        }
-
-        // Exposed rock on steeper Highland / Snowdonia / Lake District slopes
-        if (slope > 0.065 && elev > 85) {
-          tmp.lerp(cRock, Math.min(0.85, (slope - 0.065) * 4.5));
-        }
-        if (elev > 760) {
-          tmp.lerp(cPeak, Math.min(0.45, (elev - 760) / 320));
+          // Slight lift above sea-level Gerstner troughs so coastline doesn't flicker
+          pos.setY(vIdx, Math.max(0.015, elev * HEIGHT_SCALE + 0.012));
         }
       }
-
-      colors[i * 3] = tmp.r;
-      colors[i * 3 + 1] = tmp.g;
-      colors[i * 3 + 2] = tmp.b;
     }
 
-    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geom.setAttribute('aRegion', new THREE.BufferAttribute(regions, 1));
+    geom.setAttribute('aElev', new THREE.BufferAttribute(elevs, 1));
     pos.needsUpdate = true;
     return geom;
-  }, [dem, meta]);
+  }, [dem, meta, isMobile]);
+
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+  const uniforms = useMemo(
+    () => ({
+      uReliefTex: { value: reliefTexture },
+      uSunDir: { value: SUN_DIR.clone() },
+      uHorizonColor: { value: new THREE.Color(HORIZON_COLOR) },
+      uFogStart: { value: 36 },
+      uFogEnd: { value: 64 },
+    }),
+    [reliefTexture]
+  );
+
+  // Keep fog distance safely past the fitted camera distance so UK & NI never wash out
+  useEffect(() => {
+    const aspect = size.width / Math.max(1, size.height);
+    const d = computeFitDistance(meta.ukBounds, 35, aspect, 0.62);
+    baseDistRef.current = d;
+    if (matRef.current) {
+      matRef.current.uniforms.uFogStart.value = d + 10;
+      matRef.current.uniforms.uFogEnd.value = d + 34;
+    }
+  }, [size.width, size.height, meta.ukBounds, camera]);
 
   useEffect(() => {
     return () => {
       geometry.dispose();
+      reliefTexture.dispose();
     };
-  }, [geometry]);
+  }, [geometry, reliefTexture]);
 
   return (
-    <mesh geometry={geometry} castShadow={castShadows} receiveShadow={castShadows}>
-      <meshStandardMaterial vertexColors roughness={0.92} metalness={0.02} />
+    <mesh geometry={geometry}>
+      <shaderMaterial
+        ref={matRef}
+        vertexShader={TERRAIN_VERTEX_SHADER}
+        fragmentShader={TERRAIN_FRAGMENT_SHADER}
+        uniforms={uniforms}
+      />
     </mesh>
   );
 }
@@ -305,18 +388,18 @@ function OceanPlane({
   waveCount: number;
   isHidden: boolean;
 }) {
+  const { size } = useThree();
   const matRef = useRef<THREE.ShaderMaterial>(null);
 
   const coastTexture = useMemo(() => {
-    const tex = new THREE.DataTexture(dem.coastDist, dem.width, dem.height, THREE.RedFormat);
+    const tex = new THREE.Texture(dem.coastImg);
     tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearFilter;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.flipY = true;
     tex.needsUpdate = true;
     return tex;
-  }, [dem]);
+  }, [dem.coastImg]);
 
   const uniforms = useMemo(
     () => ({
@@ -325,10 +408,21 @@ function OceanPlane({
       uCoastTex: { value: coastTexture },
       uDemHalfSize: { value: new THREE.Vector2(meta.worldWidth * 0.5, meta.worldDepth * 0.5) },
       uSunDir: { value: SUN_DIR.clone() },
-      uSkyColor: { value: new THREE.Color('#DCE9EF') },
+      uHorizonColor: { value: new THREE.Color(HORIZON_COLOR) },
+      uFogStart: { value: 38 },
+      uFogEnd: { value: 64 },
     }),
     [coastTexture, meta, waveCount]
   );
+
+  useEffect(() => {
+    const aspect = size.width / Math.max(1, size.height);
+    const d = computeFitDistance(meta.ukBounds, 35, aspect, 0.62);
+    if (matRef.current) {
+      matRef.current.uniforms.uFogStart.value = d + 11;
+      matRef.current.uniforms.uFogEnd.value = d + 34;
+    }
+  }, [size.width, size.height, meta.ukBounds]);
 
   useEffect(() => {
     if (matRef.current) {
@@ -347,11 +441,21 @@ function OceanPlane({
     matRef.current.uniforms.uTime.value += Math.min(delta, 0.05);
   });
 
-  const segs = waveCount <= 2 ? 72 : 120;
+  const segs = waveCount <= 2 ? 84 : 132;
+  const oceanGeo = useMemo(() => {
+    const g = new THREE.PlaneGeometry(120, 120, segs, segs);
+    g.rotateX(-Math.PI / 2); // Orient natively into world XZ plane so Gerstner Y waves push upward!
+    return g;
+  }, [segs]);
+
+  useEffect(() => {
+    return () => {
+      oceanGeo.dispose();
+    };
+  }, [oceanGeo]);
 
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow={false}>
-      <planeGeometry args={[62, 62, segs, segs]} />
+    <mesh geometry={oceanGeo} position={[0, 0, 0]}>
       <shaderMaterial
         ref={matRef}
         vertexShader={OCEAN_VERTEX_SHADER}
@@ -378,9 +482,9 @@ function CityLabelDots({
     const { width, height } = state.size;
     const out: Array<{ name: string; x: number; y: number; visible: boolean }> = [];
     for (const city of visibleCities) {
-      const y = Math.max(0.055, city.elevM * HEIGHT_SCALE + 0.055);
-      const offset = CITY_LABEL_OFFSETS[city.name] ?? [0, 0.16, 0];
-      projVec.set(city.x + offset[0], y + offset[1], city.z + offset[2]);
+      const y = Math.max(0.03, city.elevM * HEIGHT_SCALE + 0.03);
+      // Zero lateral offset: every label sits dead-centre directly above its own dot
+      projVec.set(city.x, y + 0.04, city.z);
       projVec.project(state.camera);
       const inFront = projVec.z >= -1 && projVec.z <= 1;
       const sx = (projVec.x * 0.5 + 0.5) * width;
@@ -394,10 +498,10 @@ function CityLabelDots({
   return (
     <group>
       {visibleCities.map((city) => {
-        const y = Math.max(0.055, city.elevM * HEIGHT_SCALE + 0.055);
+        const y = Math.max(0.03, city.elevM * HEIGHT_SCALE + 0.03);
         return (
           <mesh key={city.name} position={[city.x, y, city.z]}>
-            <sphereGeometry args={[0.06, 8, 8]} />
+            <sphereGeometry args={[0.068, 10, 10]} />
             <meshBasicMaterial color="#14232B" />
           </mesh>
         );
@@ -406,26 +510,95 @@ function CityLabelDots({
   );
 }
 
+/**
+ * Compute camera distance so the entire UK bounding box (Cornwall & Kent to Shetland + NI)
+ * fits comfortably within NDC margins for any viewport aspect ratio (1440x900, 1024x940, 390x844).
+ */
+function computeFitDistance(bounds: DemBounds, fovDeg: number, aspect: number, polarRad: number): number {
+  const cx = (bounds.minX + bounds.maxX) * 0.5;
+  const cz = (bounds.minZ + bounds.maxZ) * 0.5;
+  const padX = 0.55;
+  const padZ = 0.65;
+  const corners = [
+    [bounds.minX - padX, 0, bounds.minZ - padZ],
+    [bounds.maxX + padX, 0, bounds.minZ - padZ],
+    [bounds.minX - padX, 0.35, bounds.maxZ + padZ],
+    [bounds.maxX + padX, 0.35, bounds.maxZ + padZ],
+    [bounds.minX - padX, 0.35, bounds.minZ - padZ],
+    [bounds.maxX + padX, 0, bounds.maxZ + padZ],
+  ];
+
+  const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
+  const tanHalfH = tanHalfV * Math.max(0.35, aspect);
+  const sinP = Math.sin(polarRad);
+  const cosP = Math.cos(polarRad);
+
+  // Camera sits along (0, cosP, sinP) looking toward target (cx, 0, cz)
+  // Camera basis: right=(1,0,0), forward=(0,-cosP,-sinP), up=(0,sinP,-cosP)
+  const targetNdcX = 0.86;
+  const targetNdcY = 0.82;
+
+  let requiredDist = 14;
+  for (const [wx, wy, wz] of corners) {
+    const dx = wx - cx;
+    const dy = wy;
+    const dz = wz - cz;
+    const depthOffset = dy * cosP + dz * sinP; // positive = closer to camera
+    const upOffset = Math.abs(dy * sinP - dz * cosP);
+    const rightOffset = Math.abs(dx);
+
+    const dForX = rightOffset / (targetNdcX * tanHalfH) + depthOffset;
+    const dForY = upOffset / (targetNdcY * tanHalfV) + depthOffset;
+    requiredDist = Math.max(requiredDist, dForX, dForY);
+  }
+
+  return Math.max(12, Math.min(48, requiredDist));
+}
+
 function CameraRigAndStats({
+  bounds,
   isHidden,
-  isMobile,
 }: {
+  bounds: DemBounds;
   isHidden: boolean;
-  isMobile: boolean;
 }) {
+  const { size, camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const draggingRef = useRef(false);
   const phaseRef = useRef(0);
   const framesRef = useRef(0);
   const elapsedRef = useRef(0);
+  const didInitialFitRef = useRef(false);
 
-  const baseTarget = useMemo(() => new THREE.Vector3(0.9, 0.15, 0.7), []);
+  const baseTarget = useMemo(
+    () => new THREE.Vector3((bounds.minX + bounds.maxX) * 0.5, 0.08, (bounds.minZ + bounds.maxZ) * 0.5),
+    [bounds]
+  );
+
+  const aspect = size.width / Math.max(1, size.height);
+  const polarRad = 0.62; // ~35.5° tilt from vertical — regal aerial chart angle showing all coasts clearly
+  const fitDist = useMemo(() => computeFitDistance(bounds, 35, aspect, polarRad), [bounds, aspect]);
+
+  // Snap camera immediately on mount and whenever viewport aspect changes significantly
+  useEffect(() => {
+    const cam = camera;
+    const hDist = Math.sin(polarRad) * fitDist;
+    const vDist = Math.cos(polarRad) * fitDist;
+    cam.position.set(baseTarget.x, baseTarget.y + vDist, baseTarget.z + hDist);
+    if (controlsRef.current) {
+      controlsRef.current.target.copy(baseTarget);
+      controlsRef.current.update();
+    } else {
+      cam.lookAt(baseTarget);
+    }
+    didInitialFitRef.current = true;
+  }, [fitDist, baseTarget, camera]);
 
   useFrame((state, delta) => {
     if (isHidden) return;
     const dt = Math.min(delta, 0.05);
 
-    // Measure rolling FPS cleanly for verification
+    // Measure rolling FPS for verification
     framesRef.current++;
     elapsedRef.current += delta;
     if (elapsedRef.current >= 0.5) {
@@ -435,21 +608,21 @@ function CameraRigAndStats({
       elapsedRef.current = 0;
     }
 
-    // Slow calm camera drift when user is not dragging
-    if (!draggingRef.current && controlsRef.current) {
-      phaseRef.current += dt * 0.11;
-      const driftAzimuth = Math.sin(phaseRef.current) * 0.24;
-      const radius = isMobile ? 21.5 : 17.8;
-      const height = isMobile ? 11.4 : 9.6;
+    // Gentle calm camera drift keeping full UK bounding box framed at all times
+    if (!draggingRef.current && controlsRef.current && didInitialFitRef.current) {
+      phaseRef.current += dt * 0.14;
+      const driftAzimuth = Math.sin(phaseRef.current) * 0.16;
+      const hDist = Math.sin(polarRad) * fitDist;
+      const vDist = Math.cos(polarRad) * fitDist;
       const cam = state.camera;
-      const targetX = baseTarget.x + Math.sin(driftAzimuth) * radius * 0.72;
-      const targetZ = baseTarget.z + Math.cos(driftAzimuth) * radius * 0.92;
+      const targetX = baseTarget.x + Math.sin(driftAzimuth) * hDist;
+      const targetZ = baseTarget.z + Math.cos(driftAzimuth) * hDist;
       cam.position.set(
-        THREE.MathUtils.lerp(cam.position.x, targetX, dt * 1.1),
-        THREE.MathUtils.lerp(cam.position.y, height, dt * 1.1),
-        THREE.MathUtils.lerp(cam.position.z, targetZ, dt * 1.1)
+        THREE.MathUtils.lerp(cam.position.x, targetX, dt * 1.4),
+        THREE.MathUtils.lerp(cam.position.y, baseTarget.y + vDist, dt * 1.4),
+        THREE.MathUtils.lerp(cam.position.z, targetZ, dt * 1.4)
       );
-      controlsRef.current.target.lerp(baseTarget, dt * 2);
+      controlsRef.current.target.lerp(baseTarget, dt * 2.0);
       controlsRef.current.update();
     }
   });
@@ -461,13 +634,13 @@ function CameraRigAndStats({
       enablePan={false}
       enableDamping
       dampingFactor={0.07}
-      minDistance={9}
-      maxDistance={28}
-      minPolarAngle={Math.PI * 0.16}
-      maxPolarAngle={Math.PI * 0.43}
+      minDistance={10}
+      maxDistance={Math.max(40, fitDist * 1.45)}
+      minPolarAngle={Math.PI * 0.14}
+      maxPolarAngle={Math.PI * 0.42}
       minAzimuthAngle={-Math.PI * 0.35}
       maxAzimuthAngle={Math.PI * 0.35}
-      target={[0.9, 0.15, 0.7]}
+      target={[baseTarget.x, baseTarget.y, baseTarget.z]}
       onStart={() => {
         draggingRef.current = true;
       }}
@@ -500,7 +673,6 @@ export default function StartDiorama3D({
   }, []);
 
   const waveCount = isMobile ? 2 : 4;
-  const shadowsEnabled = !isMobile;
   const labelRefs = useRef<Record<string, HTMLSpanElement | null>>({});
   const visibleCities = useMemo(
     () =>
@@ -512,62 +684,51 @@ export default function StartDiorama3D({
 
   const handleProjectLabels = useMemo(
     () => (projected: Array<{ name: string; x: number; y: number; visible: boolean }>) => {
+      // Stagger purely vertically (never laterally) where close city pairs could touch
+      const liftPx: Record<string, number> = {
+        Edinburgh: 22,
+        Cardiff: isMobile ? 22 : 7,
+      };
       for (const p of projected) {
         const el = labelRefs.current[p.name];
         if (!el) continue;
+        const dy = liftPx[p.name] ?? 7;
         el.style.opacity = p.visible ? '1' : '0';
-        el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        // Dead-centre directly above the black city marker dot
+        el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${(p.y - dy).toFixed(1)}px, 0) translate(-50%, -100%)`;
       }
     },
-    []
+    [isMobile]
   );
 
   return (
     <div className="relative h-full w-full">
       <Canvas
-        shadows={shadowsEnabled}
         dpr={[1, 1.5]}
         frameloop={isHidden ? 'demand' : 'always'}
         camera={{
-          position: isMobile ? [1.2, 11.4, 20.5] : [1.8, 9.6, 16.8],
-          fov: 37,
+          position: [1.0, 22, 16],
+          fov: 35,
           near: 0.2,
-          far: 120,
+          far: 160,
         }}
         gl={{
           antialias: true,
           powerPreference: 'default',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.02,
+          toneMappingExposure: 1.04,
         }}
         aria-label="3D elevation diorama of Great Britain, Northern Ireland and Ireland"
       >
-        <color attach="background" args={['#DCE9EF']} />
-        <fog attach="fog" args={['#DCE9EF', 18, 42]} />
+        <color attach="background" args={[HORIZON_COLOR]} />
 
-        <hemisphereLight args={['#DDEEF6', '#8FA095', 0.95]} />
-        <directionalLight
-          position={[SUN_DIR.x * 20, SUN_DIR.y * 20, SUN_DIR.z * 20]}
-          intensity={1.55}
-          color="#FFF2DA"
-          castShadow={shadowsEnabled}
-          shadow-mapSize-width={1024}
-          shadow-mapSize-height={1024}
-          shadow-camera-left={-11}
-          shadow-camera-right={11}
-          shadow-camera-top={11}
-          shadow-camera-bottom={-11}
-          shadow-bias={-0.0005}
-        />
-        <directionalLight position={[10, 8, -12]} intensity={0.32} color="#B8D8EA" />
-
-        <TerrainMesh dem={dem} meta={meta} castShadows={shadowsEnabled} />
+        <TerrainMesh dem={dem} meta={meta} isMobile={isMobile} />
         <OceanPlane dem={dem} meta={meta} waveCount={waveCount} isHidden={isHidden} />
         <CityLabelDots visibleCities={visibleCities} onProject={handleProjectLabels} isHidden={isHidden} />
-        <CameraRigAndStats isHidden={isHidden} isMobile={isMobile} />
+        <CameraRigAndStats bounds={meta.ukBounds} isHidden={isHidden} />
       </Canvas>
 
-      {/* Screen-space projected city labels (avoids drei Html portal quirks and keeps FPS fast) */}
+      {/* Screen-space projected city labels directly above each marker dot */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
         {visibleCities.map((city) => (
           <span
@@ -576,7 +737,7 @@ export default function StartDiorama3D({
               labelRefs.current[city.name] = el;
             }}
             style={{ opacity: 0 }}
-            className="absolute left-0 top-0 whitespace-nowrap rounded border border-[#14232B]/15 bg-white/90 px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none text-[#14232B] shadow-sm will-change-transform"
+            className="absolute left-0 top-0 whitespace-nowrap rounded border border-[#14232B]/20 bg-white/95 px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none text-[#14232B] shadow-sm will-change-transform"
           >
             {city.name}
           </span>

@@ -2,7 +2,12 @@
 
 import React, { Component, useEffect, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
-import { decodeDemBinary, type DecodedDem, type DemMeta } from '../lib/demCodec';
+import {
+  decodeDemFromImages,
+  loadImageElement,
+  type DecodedDem,
+  type DemMeta,
+} from '../lib/demCodec';
 import StartDioramaFallback from './StartDioramaFallback';
 
 const LazyDiorama3D = dynamic(() => import('./StartDiorama3D'), {
@@ -40,7 +45,7 @@ export default function StartDioramaHost() {
   const [useStaticFallback, setUseStaticFallback] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
 
-  // Lazy-load DEM data + Three.js chunk strictly AFTER Start Screen text & buttons render
+  // Lazy-load DEM assets + Three.js chunk strictly AFTER Start Screen text & buttons render
   useEffect(() => {
     let cancelled = false;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -52,17 +57,17 @@ export default function StartDioramaHost() {
       setIsMobile(mobile);
       setUseStaticFallback(reducedMotion || !hasWebGL);
 
-      Promise.all([fetch('/data/dem-uk.json'), fetch('/data/dem-uk.bin')])
-        .then(async ([metaRes, binRes]) => {
-          if (!metaRes.ok || !binRes.ok) {
-            throw new Error('Could not load elevation preview data.');
-          }
-          const [meta, ab] = await Promise.all([
-            metaRes.json() as Promise<DemMeta>,
-            binRes.arrayBuffer(),
+      fetch('/data/dem-uk.json')
+        .then(async (metaRes) => {
+          if (!metaRes.ok) throw new Error('Could not load elevation metadata.');
+          const meta = (await metaRes.json()) as DemMeta;
+          const [heightImg, reliefImg, coastImg] = await Promise.all([
+            loadImageElement(meta.files.height),
+            loadImageElement(meta.files.relief),
+            loadImageElement(meta.files.coast),
           ]);
           if (cancelled) return;
-          setDemData({ dem: decodeDemBinary(ab), meta });
+          setDemData({ dem: decodeDemFromImages(meta, heightImg, reliefImg, coastImg), meta });
           if (!reducedMotion && hasWebGL) {
             setAllow3D(true);
           }
@@ -82,14 +87,14 @@ export default function StartDioramaHost() {
 
   if (loadErr) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-[#DCE9EF] p-4 text-xs text-muted">
+      <div className="flex h-full w-full items-center justify-center bg-[#E8F0F4] p-4 text-xs text-muted">
         {loadErr}
       </div>
     );
   }
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#DCE9EF]">
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#E8F0F4]">
       <div className="relative min-h-0 flex-1">
         {!demData ? (
           <div className="flex h-full w-full items-center justify-center text-xs text-ink/70">
@@ -107,10 +112,10 @@ export default function StartDioramaHost() {
       {/* Honest exaggeration note & Copernicus DEM GLO-30 credit */}
       <div className="pointer-events-none z-10 flex flex-wrap items-center justify-between gap-1 border-t border-[#14232B]/10 bg-[#EDF3F6] px-2.5 py-1.5 text-[10px] leading-snug text-ink/85 sm:absolute sm:bottom-3 sm:left-3 sm:right-3 sm:border-t-0 sm:bg-transparent sm:p-0 sm:text-[11px]">
         <span className="sm:rounded sm:bg-white/90 sm:px-2 sm:py-1 sm:shadow-sm">
-          Elevation exaggerated {demData?.meta.verticalExaggeration ?? 12}× for clarity · Ireland in muted grey ·{' '}
+          Elevation exaggerated {demData?.meta.verticalExaggeration ?? 7}× for clarity · Ireland in muted grey ·{' '}
           {useStaticFallback ? 'Static view (reduced motion / no WebGL)' : 'Drag to tilt gently'}
         </span>
-        <span className="text-[9.5px] text-muted sm:rounded sm:bg-white/85 sm:px-2 sm:py-1 sm:text-[10px] sm:shadow-sm">
+        <span className="text-[9.5px] text-muted sm:rounded sm:bg-white/90 sm:px-2 sm:py-1 sm:text-[10px] sm:shadow-sm">
           Copernicus DEM GLO-30 · © DLR / Airbus / ESA
         </span>
       </div>

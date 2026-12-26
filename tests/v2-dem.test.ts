@@ -1,44 +1,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { decodeDemBinary, type DemMeta } from '../src/lib/demCodec';
+import type { DemMeta } from '../src/lib/demCodec';
 
-describe('Copernicus DEM GLO-30 heightmap integrity (Part 2)', () => {
-  const binPath = path.resolve('public/data/dem-uk.bin');
-  const metaPath = path.resolve('public/data/dem-uk.json');
-  const binBuf = fs.readFileSync(binPath);
-  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as DemMeta;
+describe('Copernicus DEM 3D diorama assets (Part 2)', () => {
+  it('provides valid 1024-wide height, normal/hillshade and coast PNGs under 2 MB total', () => {
+    const dataDir = path.resolve('public/data');
+    const meta = JSON.parse(fs.readFileSync(path.join(dataDir, 'dem-uk.json'), 'utf8')) as DemMeta;
 
-  it('decodes cleanly under the 2 MB asset budget with UK and Ireland separated', () => {
-    const ab = binBuf.buffer.slice(binBuf.byteOffset, binBuf.byteOffset + binBuf.byteLength);
-    const dem = decodeDemBinary(ab);
-
-    expect(dem.width).toBe(meta.width);
-    expect(dem.height).toBe(meta.height);
+    expect(meta.version).toBe(2);
+    expect(meta.width).toBeGreaterThanOrEqual(960);
+    expect(meta.verticalExaggeration).toBe(7);
     expect(meta.source).toContain('Copernicus DEM GLO-30');
-    expect(meta.credit).toContain('ESA');
+    expect(meta.credit).toContain('DLR');
+    expect(meta.ukLandPixels).toBeGreaterThan(200_000);
+    expect(meta.irelandLandPixels).toBeGreaterThan(50_000);
+    expect(meta.ukBounds.maxX).toBeGreaterThan(meta.ukBounds.minX);
+    expect(meta.ukBounds.maxZ).toBeGreaterThan(meta.ukBounds.minZ);
+    expect(meta.cities.length).toBeGreaterThanOrEqual(7);
 
-    // Well under 2 MB even uncompressed
-    expect(binBuf.length + fs.readFileSync(metaPath).length).toBeLessThan(2 * 1024 * 1024);
-    expect(zlib.gzipSync(binBuf).length).toBeLessThan(300 * 1024);
-
-    let ukCount = 0;
-    let ireCount = 0;
-    let seaCount = 0;
-    let maxH = 0;
-    for (let i = 0; i < dem.region.length; i++) {
-      const r = dem.region[i];
-      if (r === 1) ukCount++;
-      else if (r === 2) ireCount++;
-      else seaCount++;
-      if (dem.heightsM[i] > maxH) maxH = dem.heightsM[i];
+    const pngMagic = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    let totalBytes = 0;
+    for (const rel of [meta.files.height, meta.files.relief, meta.files.coast]) {
+      const fullPath = path.join(path.resolve('public'), rel.replace(/^\//, ''));
+      expect(fs.existsSync(fullPath)).toBe(true);
+      const buf = fs.readFileSync(fullPath);
+      expect(buf.subarray(0, 8).equals(pngMagic)).toBe(true);
+      totalBytes += buf.length;
     }
 
-    expect(ukCount).toBeGreaterThan(15000);
-    expect(ireCount).toBeGreaterThan(4000);
-    expect(seaCount).toBeGreaterThan(50000);
-    expect(maxH).toBeGreaterThan(1000);
-    expect(meta.cities.length).toBe(7);
+    // Strict 2 MB total diorama asset budget
+    expect(totalBytes).toBeLessThan(2 * 1024 * 1024);
   });
 });

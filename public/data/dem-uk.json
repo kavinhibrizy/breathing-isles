@@ -1,77 +1,92 @@
 {
-  "version": 1,
-  "generatedAt": "2026-12-26T13:50:56.645Z",
-  "width": 320,
-  "height": 416,
-  "maxElevationM": 1190,
-  "observedMaxM": 1185.9,
+  "version": 2,
+  "generatedAt": "2026-12-26T14:20:18.955Z",
+  "width": 1024,
+  "height": 1330,
+  "coastWidth": 512,
+  "coastHeight": 665,
+  "maxElevationM": 1290,
+  "observedMaxM": 1286.3,
   "worldWidth": 14,
-  "worldDepth": 18.2,
-  "verticalExaggeration": 12,
+  "worldDepth": 18.18359375,
+  "worldCellX": 0.01369,
+  "worldCellZ": 0.01368,
+  "ukBounds": {
+    "minX": -3.1544,
+    "maxX": 5.7273,
+    "minZ": -8.1067,
+    "maxZ": 8.3119
+  },
+  "verticalExaggeration": 7,
   "earthWidthKm": 1090,
+  "files": {
+    "height": "/data/dem-uk-height.png",
+    "relief": "/data/dem-uk-relief.png",
+    "coast": "/data/dem-uk-coast.png"
+  },
   "source": "Copernicus DEM GLO-30 (ESA / Airbus)",
   "sourceUrl": "https://registry.opendata.aws/copernicus-dem/",
   "licence": "Copernicus DEM Licence (free, open, attribution required)",
   "credit": "Elevation data: © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018 provided under COPERNICUS by the European Union and ESA; accessed via AWS Open Data.",
   "tilesUsed": 101,
-  "ukLandPixels": 23466,
-  "irelandLandPixels": 6894,
+  "ukLandPixels": 240842,
+  "irelandLandPixels": 70160,
   "cities": [
     {
       "name": "London",
       "lon": -0.1276,
       "lat": 51.5072,
-      "x": 4.03,
-      "z": 6.0121,
-      "elevM": 12.7
+      "x": 4.0263,
+      "z": 6.0066,
+      "elevM": 8.7
     },
     {
       "name": "Manchester",
       "lon": -2.2426,
       "lat": 53.4808,
-      "x": 2.046,
-      "z": 3.0447,
-      "elevM": 41
+      "x": 2.0442,
+      "z": 3.042,
+      "elevM": 55.2
     },
     {
       "name": "Birmingham",
       "lon": -1.8904,
       "lat": 52.4862,
-      "x": 2.3658,
-      "z": 4.5516,
-      "elevM": 119.7
+      "x": 2.3637,
+      "z": 4.5475,
+      "elevM": 128.2
     },
     {
       "name": "Edinburgh",
       "lon": -3.1883,
       "lat": 55.9533,
-      "x": 1.257,
-      "z": -0.7088,
-      "elevM": 20.5
+      "x": 1.2559,
+      "z": -0.7081,
+      "elevM": 73.2
     },
     {
       "name": "Glasgow",
       "lon": -4.2518,
       "lat": 55.8642,
-      "x": 0.3508,
-      "z": -0.5963,
-      "elevM": 16.7
+      "x": 0.3505,
+      "z": -0.5958,
+      "elevM": 30.7
     },
     {
       "name": "Cardiff",
       "lon": -3.1791,
       "lat": 51.4816,
-      "x": 1.1525,
-      "z": 6.0645,
-      "elevM": 9.8
+      "x": 1.1514,
+      "z": 6.059,
+      "elevM": 16.2
     },
     {
       "name": "Belfast",
       "lon": -5.9301,
       "lat": 54.5973,
-      "x": -1.1832,
-      "z": 1.2574,
-      "elevM": 3.5
+      "x": -1.1821,
+      "z": 1.2563,
+      "elevM": 10.8
     }
   ]
 }

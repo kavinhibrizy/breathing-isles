@@ -10,16 +10,19 @@ import { createUKTransverseMercator } from '../src/lib/areasCodec';
 const OUT_DIR = path.resolve('public', 'data');
 const BASE_URL = 'https://copernicus-dem-30m.s3.amazonaws.com';
 
-const GRID_W = 320;
-const GRID_H = 416;
+// High-resolution heightmap & normal/hillshade textures (total raw size kept < 2 MB)
+const GRID_W = 1024;
+const GRID_H = 1330;
+const COAST_W = 512;
+const COAST_H = 665;
 
-// Geographic bounds covering GB, NI, Ireland, Orkney, Shetland + sea margin
+// Geographic bounds covering GB (Cornwall & Kent to Shetland), NI, Ireland + sea margin
 const LON_MIN = -11.0;
 const LON_MAX = 2.4;
 const LAT_MIN = 49.4;
 const LAT_MAX = 61.2;
 
-const VERTICAL_EXAGGERATION = 12; // stated plainly in UI note
+const VERTICAL_EXAGGERATION = 7; // stated plainly in UI note
 
 interface TileRaster {
   lon0: number;
@@ -27,6 +30,64 @@ interface TileRaster {
   width: number;
   height: number;
   data: Float32Array;
+}
+
+// Pure-Node PNG encoder (zero extra dependencies)
+const CRC_TABLE = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) {
+    c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  CRC_TABLE[n] = c >>> 0;
+}
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, 'ascii');
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([len, typeBuf, data, crcBuf]);
+}
+
+function encodePng(width: number, height: number, colorType: 0 | 2 | 6, pixels: Uint8Array): Buffer {
+  const bpp = colorType === 0 ? 1 : colorType === 2 ? 3 : 4;
+  const rowBytes = width * bpp;
+  const raw = Buffer.alloc((rowBytes + 1) * height);
+
+  // Use Sub filter (type 1) for much better compression on smooth elevation & normal maps
+  for (let y = 0; y < height; y++) {
+    const outRow = y * (rowBytes + 1);
+    raw[outRow] = 1;
+    const inRow = y * rowBytes;
+    for (let x = 0; x < rowBytes; x++) {
+      const cur = pixels[inRow + x];
+      const left = x >= bpp ? pixels[inRow + x - bpp] : 0;
+      raw[outRow + 1 + x] = (cur - left) & 0xff;
+    }
+  }
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = colorType; // 0=gray, 2=RGB, 6=RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const compressed = zlib.deflateSync(raw, { level: 9 });
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([sig, pngChunk('IHDR', ihdr), pngChunk('IDAT', compressed), pngChunk('IEND', Buffer.alloc(0))]);
 }
 
 function parseTileKey(name: string): { lon0: number; lat0: number } | null {
@@ -132,7 +193,9 @@ async function fetchOverviewTile(tileName: string, lon0: number, lat0: number): 
   try {
     const tiff = await fromUrl(url);
     const n = await tiff.getImageCount();
-    const img = await tiff.getImage(n - 1); // lowest overview ~300x450 or ~150x450
+    // Use overview level 2 (600x900, ~185m/px) for crisp ridges & valleys
+    const level = Math.max(0, n - 2);
+    const img = await tiff.getImage(level);
     const width = img.getWidth();
     const height = img.getHeight();
     const rasters = await img.readRasters();
@@ -160,14 +223,13 @@ async function main() {
     const name = line.trim();
     const parsed = parseTileKey(name);
     if (!parsed) continue;
-    // Only skip pure deep-Atlantic / far-Norway ocean tiles outside UK & Ireland
     if (parsed.lon0 >= LON_MIN - 1 && parsed.lon0 <= LON_MAX && parsed.lat0 >= LAT_MIN - 1 && parsed.lat0 <= LAT_MAX) {
-      if (parsed.lat0 === 49 && parsed.lon0 >= -2) continue; // France coast south of Channel
+      if (parsed.lat0 === 49 && parsed.lon0 >= -2) continue; // France south of Channel
       if (parsed.lon0 >= 2 && parsed.lat0 >= 54) continue; // North Sea / Norway
       targets.push({ name, ...parsed });
     }
   }
-  console.log(`Downloading low-res COG overviews for ${targets.length} GLO-30 tiles...`);
+  console.log(`Downloading crisp overview (level n-2, ~600x900) for ${targets.length} GLO-30 tiles...`);
 
   const tileMap = new Map<string, TileRaster>();
   const CONCURRENCY = 8;
@@ -200,7 +262,6 @@ async function main() {
   const minY = Math.min(...sampleCorners.map((c) => c[1]));
   const maxY = Math.max(...sampleCorners.map((c) => c[1]));
 
-  // Keep square pixels in projected space
   const spanX = maxX - minX;
   const spanY = maxY - minY;
   const centerX = (minX + maxX) * 0.5;
@@ -216,6 +277,9 @@ async function main() {
 
   const worldWidth = 14.0;
   const worldDepth = worldWidth / targetAspect;
+  const cellSizeKm = 1090 / GRID_W; // ~1.06 km per pixel in projected space
+  const worldCellX = worldWidth / (GRID_W - 1);
+  const worldCellZ = worldDepth / (GRID_H - 1);
 
   const heightMeters = new Float32Array(GRID_W * GRID_H);
   const region = new Uint8Array(GRID_W * GRID_H);
@@ -224,12 +288,19 @@ async function main() {
   let irelandPixels = 0;
   let missingUkTiles = 0;
 
+  let ukMinX = Infinity;
+  let ukMaxX = -Infinity;
+  let ukMinZ = Infinity;
+  let ukMaxZ = -Infinity;
+
   for (let gz = 0; gz < GRID_H; gz++) {
     const v = gz / (GRID_H - 1);
-    const py = centerY - halfH + v * (halfH * 2); // North = low gz (negative z in 3D when mapped cleanly)
+    const py = centerY - halfH + v * (halfH * 2);
+    const wz = (v - 0.5) * worldDepth;
     for (let gx = 0; gx < GRID_W; gx++) {
       const u = gx / (GRID_W - 1);
       const px = centerX - halfW + u * (halfW * 2);
+      const wx = (u - 0.5) * worldWidth;
       const inv = proj.invert?.([px, py]);
       if (!inv) continue;
       const [lon, lat] = inv;
@@ -250,6 +321,10 @@ async function main() {
         const h = Math.max(0.5, elev);
         heightMeters[idx] = h;
         if (h > maxElevationM) maxElevationM = h;
+        if (wx < ukMinX) ukMinX = wx;
+        if (wx > ukMaxX) ukMaxX = wx;
+        if (wz < ukMinZ) ukMinZ = wz;
+        if (wz > ukMaxZ) ukMaxZ = wz;
         ukPixels++;
       } else if ((inIrelandBox || inIsleOfManBox) && elev > 0.6) {
         region[idx] = 2;
@@ -267,73 +342,142 @@ async function main() {
     console.warn(`WARNING: ${missingUkTiles} UK land pixels had no DEM tile!`);
   }
 
-  // Smooth coastline distance field using multi-source BFS (max 28 cells out to sea)
+  const maxElevCeil = Math.ceil(maxElevationM / 10) * 10;
+
+  // 1) Height + region PNG (1024x1330 RGBA: R=hHi, G=hLo, B=region, A=255)
+  const heightRgba = new Uint8Array(GRID_W * GRID_H * 4);
+  for (let i = 0; i < GRID_W * GRID_H; i++) {
+    const q = Math.min(65535, Math.round((heightMeters[i] / maxElevCeil) * 65535));
+    const o = i * 4;
+    heightRgba[o] = (q >> 8) & 0xff;
+    heightRgba[o + 1] = q & 0xff;
+    heightRgba[o + 2] = region[i] === 1 ? 255 : region[i] === 2 ? 128 : 0;
+    heightRgba[o + 3] = 255;
+  }
+
+  // 2) Normal map + baked multi-azimuth hillshade PNG (1024x1330 RGB)
+  // Using real metric slopes exaggerated moderately so ridges & valleys pop clearly even at 7x
+  const normalScale = (VERTICAL_EXAGGERATION * 1.45) / (cellSizeKm * 1000);
+  const sunA = [-0.62, 0.42, 0.66]; // primary low SW-W sun
+  const sunALen = Math.hypot(sunA[0], sunA[1], sunA[2]);
+  const sAx = sunA[0] / sunALen;
+  const sAy = sunA[1] / sunALen;
+  const sAz = sunA[2] / sunALen;
+  const sunB = [-0.78, 0.50, -0.36]; // secondary NW oblique fill for E-W valley contrast
+  const sunBLen = Math.hypot(sunB[0], sunB[1], sunB[2]);
+  const sBx = sunB[0] / sunBLen;
+  const sBy = sunB[1] / sunBLen;
+  const sBz = sunB[2] / sunBLen;
+
+  const reliefRgb = new Uint8Array(GRID_W * GRID_H * 3);
+  for (let y = 0; y < GRID_H; y++) {
+    const y0 = Math.max(0, y - 1);
+    const y1 = Math.min(GRID_H - 1, y + 1);
+    for (let x = 0; x < GRID_W; x++) {
+      const idx = y * GRID_W + x;
+      const o = idx * 3;
+      if (region[idx] === 0) {
+        reliefRgb[o] = 128;
+        reliefRgb[o + 1] = 128;
+        reliefRgb[o + 2] = 128;
+        continue;
+      }
+      const x0 = Math.max(0, x - 1);
+      const x1 = Math.min(GRID_W - 1, x + 1);
+
+      const hL = heightMeters[y * GRID_W + x0];
+      const hR = heightMeters[y * GRID_W + x1];
+      const hU = heightMeters[y0 * GRID_W + x];
+      const hD = heightMeters[y1 * GRID_W + x];
+
+      // World-space unit normal (Y up)
+      let nx = -(hR - hL) * 0.5 * normalScale;
+      let nz = -(hD - hU) * 0.5 * normalScale;
+      let ny = 1.0;
+      const nLen = Math.hypot(nx, ny, nz);
+      nx /= nLen;
+      ny /= nLen;
+      nz /= nLen;
+
+      // Subtle valley concavity AO term from Laplacian
+      const hC = heightMeters[idx];
+      const avgNeighbor = (hL + hR + hU + hD) * 0.25;
+      const concavity = Math.max(-1, Math.min(1, (hC - avgNeighbor) / 18));
+
+      // Multi-azimuth hillshade (0..1)
+      const lambertA = Math.max(0, nx * sAx + ny * sAy + nz * sAz);
+      const lambertB = Math.max(0, nx * sBx + ny * sBy + nz * sBz);
+      const hs = Math.max(0, Math.min(1, 0.26 + lambertA * 0.58 + lambertB * 0.22 + concavity * 0.08));
+
+      reliefRgb[o] = Math.round((nx * 0.5 + 0.5) * 255);
+      reliefRgb[o + 1] = Math.round((nz * 0.5 + 0.5) * 255);
+      reliefRgb[o + 2] = Math.round(hs * 255);
+    }
+  }
+
+  // 3) Smooth coastline distance field at 512x665 (grayscale PNG)
   const MAX_DIST_CELLS = 28;
-  const distGrid = new Uint16Array(GRID_W * GRID_H);
+  const smallLand = new Uint8Array(COAST_W * COAST_H);
+  for (let sy = 0; sy < COAST_H; sy++) {
+    const gy = Math.min(GRID_H - 1, sy * 2);
+    for (let sx = 0; sx < COAST_W; sx++) {
+      const gx = Math.min(GRID_W - 1, sx * 2);
+      const anyLand =
+        region[gy * GRID_W + gx] > 0 ||
+        region[gy * GRID_W + Math.min(GRID_W - 1, gx + 1)] > 0 ||
+        region[Math.min(GRID_H - 1, gy + 1) * GRID_W + gx] > 0 ||
+        region[Math.min(GRID_H - 1, gy + 1) * GRID_W + Math.min(GRID_W - 1, gx + 1)] > 0;
+      smallLand[sy * COAST_W + sx] = anyLand ? 1 : 0;
+    }
+  }
+
+  const distGrid = new Uint16Array(COAST_W * COAST_H);
   distGrid.fill(65535);
-  const queue = new Int32Array(GRID_W * GRID_H);
+  const queue = new Int32Array(COAST_W * COAST_H);
   let qHead = 0;
   let qTail = 0;
-
-  for (let i = 0; i < GRID_W * GRID_H; i++) {
-    if (region[i] > 0) {
+  for (let i = 0; i < COAST_W * COAST_H; i++) {
+    if (smallLand[i] > 0) {
       distGrid[i] = 0;
       queue[qTail++] = i;
     }
   }
-
-  const dirs = [-1, 1, -GRID_W, GRID_W];
+  const dirs = [-1, 1, -COAST_W, COAST_W];
   while (qHead < qTail) {
     const cur = queue[qHead++];
     const curD = distGrid[cur];
     if (curD >= MAX_DIST_CELLS) continue;
-    const cx = cur % GRID_W;
-    const cy = (cur - cx) / GRID_W;
+    const cx = cur % COAST_W;
+    const cy = (cur - cx) / COAST_W;
     for (let d = 0; d < 4; d++) {
       const nIdx = cur + dirs[d];
       if (d === 0 && cx === 0) continue;
-      if (d === 1 && cx === GRID_W - 1) continue;
+      if (d === 1 && cx === COAST_W - 1) continue;
       if (d === 2 && cy === 0) continue;
-      if (d === 3 && cy === GRID_H - 1) continue;
+      if (d === 3 && cy === COAST_H - 1) continue;
       if (distGrid[nIdx] > curD + 1) {
         distGrid[nIdx] = curD + 1;
         queue[qTail++] = nIdx;
       }
     }
   }
-
-  const coastDist = new Uint8Array(GRID_W * GRID_H);
-  for (let i = 0; i < GRID_W * GRID_H; i++) {
-    coastDist[i] = Math.min(255, Math.round((Math.min(MAX_DIST_CELLS, distGrid[i]) / MAX_DIST_CELLS) * 255));
+  const coastGray = new Uint8Array(COAST_W * COAST_H);
+  for (let i = 0; i < COAST_W * COAST_H; i++) {
+    coastGray[i] = Math.min(255, Math.round((Math.min(MAX_DIST_CELLS, distGrid[i]) / MAX_DIST_CELLS) * 255));
   }
 
-  // Quantise elevation to Uint16
-  const maxElevCeil = Math.ceil(maxElevationM / 10) * 10;
-  const heightQ = new Uint16Array(GRID_W * GRID_H);
-  for (let i = 0; i < GRID_W * GRID_H; i++) {
-    heightQ[i] = Math.min(65535, Math.round((heightMeters[i] / maxElevCeil) * 65535));
-  }
+  // Write PNG files
+  const heightPng = encodePng(GRID_W, GRID_H, 6, heightRgba);
+  const reliefPng = encodePng(GRID_W, GRID_H, 2, reliefRgb);
+  const coastPng = encodePng(COAST_W, COAST_H, 0, coastGray);
 
-  // Pack binary: 16-byte header + Uint16 height + Uint8 region + Uint8 coastDist
-  const headerBytes = 16;
-  const heightBytes = GRID_W * GRID_H * 2;
-  const regionBytes = GRID_W * GRID_H;
-  const distBytes = GRID_W * GRID_H;
-  const outBuf = Buffer.alloc(headerBytes + heightBytes + regionBytes + distBytes);
-  outBuf.write('DEMU', 0, 'ascii');
-  outBuf.writeUInt16LE(1, 4); // version
-  outBuf.writeUInt16LE(GRID_W, 6);
-  outBuf.writeUInt16LE(GRID_H, 8);
-  outBuf.writeUInt16LE(maxElevCeil, 10);
-  outBuf.writeUInt32LE(0, 12);
+  fs.writeFileSync(path.join(OUT_DIR, 'dem-uk-height.png'), heightPng);
+  fs.writeFileSync(path.join(OUT_DIR, 'dem-uk-relief.png'), reliefPng);
+  fs.writeFileSync(path.join(OUT_DIR, 'dem-uk-coast.png'), coastPng);
 
-  new Uint16Array(outBuf.buffer, outBuf.byteOffset + headerBytes, GRID_W * GRID_H).set(heightQ);
-  new Uint8Array(outBuf.buffer, outBuf.byteOffset + headerBytes + heightBytes, GRID_W * GRID_H).set(region);
-  new Uint8Array(
-    outBuf.buffer,
-    outBuf.byteOffset + headerBytes + heightBytes + regionBytes,
-    GRID_W * GRID_H
-  ).set(coastDist);
+  // Remove obsolete v1 binary if present
+  const oldBin = path.join(OUT_DIR, 'dem-uk.bin');
+  if (fs.existsSync(oldBin)) fs.unlinkSync(oldBin);
 
   // Project city anchor coordinates into diorama world space (x, z) + ground height y
   const CITIES = [
@@ -364,16 +508,31 @@ async function main() {
   });
 
   const demMeta = {
-    version: 1,
+    version: 2,
     generatedAt: new Date().toISOString(),
     width: GRID_W,
     height: GRID_H,
+    coastWidth: COAST_W,
+    coastHeight: COAST_H,
     maxElevationM: maxElevCeil,
     observedMaxM: Number(maxElevationM.toFixed(1)),
     worldWidth,
     worldDepth,
+    worldCellX: Number(worldCellX.toFixed(5)),
+    worldCellZ: Number(worldCellZ.toFixed(5)),
+    ukBounds: {
+      minX: Number(ukMinX.toFixed(4)),
+      maxX: Number(ukMaxX.toFixed(4)),
+      minZ: Number(ukMinZ.toFixed(4)),
+      maxZ: Number(ukMaxZ.toFixed(4)),
+    },
     verticalExaggeration: VERTICAL_EXAGGERATION,
-    earthWidthKm: 1090, // approx east-west span for scale sanity
+    earthWidthKm: 1090,
+    files: {
+      height: '/data/dem-uk-height.png',
+      relief: '/data/dem-uk-relief.png',
+      coast: '/data/dem-uk-coast.png',
+    },
     source: 'Copernicus DEM GLO-30 (ESA / Airbus)',
     sourceUrl: 'https://registry.opendata.aws/copernicus-dem/',
     licence: 'Copernicus DEM Licence (free, open, attribution required)',
@@ -385,19 +544,21 @@ async function main() {
     cities,
   };
 
-  fs.writeFileSync(path.join(OUT_DIR, 'dem-uk.bin'), outBuf);
   fs.writeFileSync(path.join(OUT_DIR, 'dem-uk.json'), JSON.stringify(demMeta, null, 2));
 
-  const gzSize = zlib.gzipSync(outBuf).length;
-  console.log('Generated dem-uk.bin + dem-uk.json:', {
-    rawBytes: outBuf.length,
-    gzBytes: gzSize,
+  const totalRaw = heightPng.length + reliefPng.length + coastPng.length;
+  console.log('Generated 1024-wide DEM assets:', {
+    heightPngBytes: heightPng.length,
+    reliefPngBytes: reliefPng.length,
+    coastPngBytes: coastPng.length,
+    totalRawBytes: totalRaw,
+    totalRawMB: (totalRaw / (1024 * 1024)).toFixed(2),
     maxElevM: maxElevationM.toFixed(1),
     ukPixels,
     irelandPixels,
     missingUkTiles,
     tilesUsed: tileMap.size,
-    cities,
+    ukBounds: demMeta.ukBounds,
   });
 }
 
