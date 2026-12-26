@@ -13,47 +13,88 @@ const OUT_DIR = path.resolve('public', 'data');
 const PMTILES_PATH = path.join(OUT_DIR, 'areas.pmtiles');
 const REFRESH = process.argv.includes('--refresh');
 
+async function fetchWithRetry(url: string, init?: RequestInit, attempts = 4): Promise<Response> {
+  let lastErr: unknown;
+  for (let a = 1; a <= attempts; a++) {
+    try {
+      const res = await fetch(url, { ...init, signal: AbortSignal.timeout(90_000) });
+      if (res.ok) return res;
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    await new Promise((r) => setTimeout(r, a * 1200));
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
 async function fetchArcGISGeoJsonCached(
   filename: string,
   layerUrl: string,
   outFields: string,
-  maxRecordCount = 2000
+  batchSize = 500,
+  maxAllowableOffset?: number
 ): Promise<GeoJSON.FeatureCollection<GeoJSON.Polygon | GeoJSON.MultiPolygon | null, Record<string, string>>> {
   fs.mkdirSync(SOURCES_DIR, { recursive: true });
   const target = path.join(SOURCES_DIR, filename);
   if (!REFRESH && fs.existsSync(target)) {
     return JSON.parse(fs.readFileSync(target, 'utf8'));
   }
-  console.log(`Downloading ${filename} from ${layerUrl}...`);
-  const countRes = await fetch(`${layerUrl}/query?where=1%3D1&returnCountOnly=true&f=json`);
-  const countJson = (await countRes.json()) as { count: number };
-  const total = countJson.count;
-  const offsets: number[] = [];
-  for (let o = 0; o < total; o += maxRecordCount) offsets.push(o);
+  const chunkDir = path.join(SOURCES_DIR, `${path.basename(filename, '.geojson')}_oid_chunks`);
+  fs.mkdirSync(chunkDir, { recursive: true });
+  console.log(`Downloading ${filename} from ${layerUrl} via indexed objectIds...`);
+  const idsRes = await fetchWithRetry(`${layerUrl}/query?where=1%3D1&returnIdsOnly=true&f=json`);
+  const idsJson = (await idsRes.json()) as { objectIds?: number[] };
+  const allIds = [...(idsJson.objectIds ?? [])].sort((a, b) => a - b);
+  const total = allIds.length;
+  const idSlices: Array<{ idx: number; ids: number[] }> = [];
+  for (let i = 0; i < total; i += batchSize) {
+    idSlices.push({ idx: Math.floor(i / batchSize), ids: allIds.slice(i, i + batchSize) });
+  }
 
   const features: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | null, Record<string, string>>[] = [];
-  const concurrency = 4;
-  for (let i = 0; i < offsets.length; i += concurrency) {
-    const batch = offsets.slice(i, i + concurrency);
+  const concurrency = 3;
+  for (let i = 0; i < idSlices.length; i += concurrency) {
+    const wave = idSlices.slice(i, i + concurrency);
     const results = await Promise.all(
-      batch.map(async (offset) => {
-        const url = `${layerUrl}/query?where=1%3D1&outFields=${encodeURIComponent(
-          outFields
-        )}&returnGeometry=true&geometryPrecision=5&resultOffset=${offset}&resultRecordCount=${maxRecordCount}&f=geojson`;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP ${res.status} at offset ${offset}`);
-        return (await res.json()) as GeoJSON.FeatureCollection<
+      wave.map(async (slice) => {
+        const chunkFile = path.join(chunkDir, `oid_${slice.idx}.json`);
+        if (!REFRESH && fs.existsSync(chunkFile)) {
+          return JSON.parse(fs.readFileSync(chunkFile, 'utf8')) as GeoJSON.FeatureCollection<
+            GeoJSON.Polygon | GeoJSON.MultiPolygon | null,
+            Record<string, string>
+          >;
+        }
+        const params = new URLSearchParams({
+          objectIds: slice.ids.join(','),
+          outFields,
+          returnGeometry: 'true',
+          geometryPrecision: '5',
+          f: 'geojson',
+        });
+        if (maxAllowableOffset !== undefined) {
+          params.set('maxAllowableOffset', String(maxAllowableOffset));
+        }
+        const res = await fetchWithRetry(`${layerUrl}/query`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: params.toString(),
+        });
+        const json = (await res.json()) as GeoJSON.FeatureCollection<
           GeoJSON.Polygon | GeoJSON.MultiPolygon | null,
           Record<string, string>
         >;
+        if (!json.features || json.features.length === 0) {
+          throw new Error(`Empty ArcGIS page at oid batch ${slice.idx}`);
+        }
+        fs.writeFileSync(chunkFile, JSON.stringify(json));
+        return json;
       })
     );
     for (const fc of results) {
       features.push(...(fc.features ?? []));
     }
-    if ((i / concurrency) % 3 === 0) {
-      console.log(`  ${filename}: fetched ${features.length}/${total}...`);
-    }
+    console.log(`  ${filename}: fetched ${features.length}/${total}...`);
   }
   const combined: GeoJSON.FeatureCollection<GeoJSON.Polygon | GeoJSON.MultiPolygon | null, Record<string, string>> = {
     type: 'FeatureCollection',
@@ -102,17 +143,18 @@ function tileBboxIntersectsUK(z: number, x: number, y: number): boolean {
 async function main() {
   const meta = JSON.parse(fs.readFileSync(path.join(OUT_DIR, 'meta.json'), 'utf8')) as AreasMeta;
 
-  // 1. Fetch official un-dropped boundaries across UK
-  const ewBsc = await fetchArcGISGeoJsonCached(
-    'ew_lsoa21_bsc_boundaries.geojson',
-    'https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/LSOA_2021_EW_BSC_V4_RUC/FeatureServer/0',
+  // 1. Fetch official detailed boundaries across UK (ONS Full Extent V10 for England & Wales)
+  const ewBfe = await fetchArcGISGeoJsonCached(
+    'ew_lsoa21_bfe_v10_boundaries.geojson',
+    'https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/LSOA_2021_EW_BFE_V10_RUC/FeatureServer/3',
     'LSOA21CD',
-    2000
+    500,
+    0.00004
   );
 
-  // Check if any E&W code has missing or null geometry; backfill from full-extent BFE V10 if needed
+  // Build map and assert non-null geometry across England & Wales
   const geomByCode = new Map<string, GeoJSON.Polygon | GeoJSON.MultiPolygon>();
-  for (const f of ewBsc.features) {
+  for (const f of ewBfe.features) {
     const code = f.properties?.LSOA21CD?.trim();
     if (code && f.geometry) geomByCode.set(code, f.geometry);
   }
@@ -120,22 +162,7 @@ async function main() {
     (c) => (c.startsWith('E01') || c.startsWith('W01')) && !geomByCode.has(c)
   );
   if (missingEw.length > 0) {
-    console.log(`Found ${missingEw.length} missing/null E&W geometries in BSC_V4; fetching from BFE_V10...`);
-    for (let i = 0; i < missingEw.length; i += 50) {
-      const slice = missingEw.slice(i, i + 50).map((c) => `'${c}'`).join(',');
-      const url = `https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/LSOA_2021_EW_BFE_V10_RUC/FeatureServer/3/query?where=${encodeURIComponent(
-        `LSOA21CD IN (${slice})`
-      )}&outFields=LSOA21CD&returnGeometry=true&geometryPrecision=5&f=geojson`;
-      const fc = (await (await fetch(url)).json()) as GeoJSON.FeatureCollection<
-        GeoJSON.Polygon | GeoJSON.MultiPolygon | null,
-        { LSOA21CD: string }
-      >;
-      for (const f of fc.features ?? []) {
-        if (f.properties?.LSOA21CD && f.geometry) {
-          geomByCode.set(f.properties.LSOA21CD.trim(), f.geometry);
-        }
-      }
-    }
+    throw new Error(`Missing ${missingEw.length} E&W geometries from LSOA_2021_EW_BFE_V10_RUC: ${missingEw.slice(0, 5).join(', ')}`);
   }
 
   // Detect Scotland field name cleanly
@@ -226,12 +253,13 @@ async function main() {
     buffer: 32,
   });
 
+  // Detailed z7..z10 uses tolerance 0.85 (~4.5m at z10 extent 4096) for crisp urban block & river fidelity.
   console.log('Indexing detailed tiles (z7..z10)...');
   const detailVt = new GeojsonVtCtor(fc, {
     maxZoom: 10,
     indexMaxZoom: 6,
     indexMaxPoints: 100_000,
-    tolerance: 1.8,
+    tolerance: 0.85,
     extent: 4096,
     buffer: 32,
   });

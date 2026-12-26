@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "lastChecked": "2026-12-26",
+  "notes": "Verified directly against official GOV.UK, Defra, and Active Travel England pages on 2026-12-26 for England. Superseded schemes closing at end of 2026 and unverified statistics-only rules are excluded.",
+  "rules": [
+    {
+      "id": "cold_homes_act_first",
+      "issue": "Cold homes",
+      "status": "reworded_and_verified",
+      "lastChecked": "2026-12-26",
+      "trigger": {
+        "scope": "England",
+        "summary": "Fuel poverty in highest third (>= 11.0%) and Excess cold + Dampness gain in highest third (>= £183 per person)"
+      },
+      "whoCanAct": "Local authorities in England (with eligible private homeowners and private landlords)",
+      "action": "Target eligible low-income, privately owned (owner-occupied or privately rented) EPC D–G homes for tailored energy-performance upgrades—such as insulation, solar panels, or an air source heat pump where suitable—funded through Warm Homes: Local Grant.",
+      "tradeOff": "Occupants do not contribute to upgrade costs, but installation causes household disruption, social housing is outside this grant's tenure scope, and tighter fabric without adequate ventilation can trap indoor dampness.",
+      "sourceTitle": "Warm Homes: Local Grant – guidance for local authorities",
+      "sourceUrl": "https://www.gov.uk/government/publications/warm-homes-local-grant",
+      "supportingQuote": "The Warm Homes: Local Grant will begin delivery in 2025 and will provide energy performance upgrades and low carbon heating via local authorities, to households that: are in England are low income have an Energy Performance Certificate ( EPC ) between D and G are privately owned (owner occupied or privately rented)"
+    },
+    {
+      "id": "cold_homes_needs_other",
+      "issue": "Cold homes",
+      "status": "reworded_and_verified",
+      "lastChecked": "2026-12-26",
+      "trigger": {
+        "scope": "England",
+        "summary": "Fuel poverty in highest third (>= 11.0%) while modelled Excess cold + Dampness gain stays below £183 per person"
+      },
+      "whoCanAct": "Local councils (Crisis and Resilience Fund), energy suppliers, Citizens Advice",
+      "action": "Pair targeted home-efficiency checks with immediate bill and income support routes—the Warm Home Discount Scheme (£150 off electricity bills for eligible low-income households), local council Crisis and Resilience Fund help, Cold Weather Payments, prepayment supplier credit or fuel vouchers, and Citizens Advice bill support guidance.",
+      "tradeOff": "Direct bill relief lowers immediate winter hardship, but does not resolve underlying home heat loss unless inefficient fabric or heating plant is also upgraded.",
+      "sourceTitle": "Help with your energy bills",
+      "sourceUrl": "https://www.gov.uk/get-help-energy-bills",
+      "supportingQuote": "You may be able to get other kinds of support, including: help from the Crisis and Resilience Fund from your local council"
+    },
+    {
+      "id": "air_clean_air_act_first",
+      "issue": "Air quality",
+      "status": "reworded_and_verified",
+      "lastChecked": "2026-12-26",
+      "trigger": {
+        "scope": "England",
+        "summary": "Background PM2.5 (>= 7.4 µg/m³) or NO2 (>= 11.2 µg/m³) in highest third and Air quality gain >= £723 per person"
+      },
+      "whoCanAct": "Lower-tier and unitary local authorities and local transport authorities in England",
+      "action": "Use Local Air Quality Management duties and Air Quality Action Plans to reduce local NO2 and PM2.5 sources through smoke control areas and cleaner domestic fuels, traffic-timing management, Clean Air Zones where warranted, and boosting active travel and public transport.",
+      "tradeOff": "Restricted-traffic or charging schemes can divert flows onto boundary streets unless reliable public transport and safe walking or cycling options open alongside them.",
+      "sourceTitle": "Air quality strategy: framework for local authority delivery",
+      "sourceUrl": "https://www.gov.uk/government/publications/the-air-quality-strategy-for-england/air-quality-strategy-framework-for-local-authority-delivery",
+      "supportingQuote": "Reducing pollution from domestic burning through smoke control areas and cleaner fuels. Raising awareness within local communities of air quality impacts and how to reduce them. Boosting active travel and public transport to improve air quality."
+    },
+    {
+      "id": "noise_transport_mitigation",
+      "issue": "Transport noise (55 dB+)",
+      "status": "reworded_and_verified",
+      "lastChecked": "2026-12-26",
+      "trigger": {
+        "scope": "England",
+        "summary": "Residents exposed >= 55 dB Lden transport noise in highest third (>= 41%) and Noise gain >= £670 per person"
+      },
+      "whoCanAct": "Defra, local transport and environmental health authorities, major road and railway authorities in England",
+      "action": "Apply road, railway, and large-urban-area Noise Action Plans to manage environmental transport noise exposure and protect quiet urban areas where noise quality is good.",
+      "tradeOff": "Noise Action Plans act over five-year mapping cycles on transport sources only, leaving domestic, construction, and nightlife noise unaddressed; acoustic glazing measures can also restrict passive summer ventilation.",
+      "sourceTitle": "Noise action plans: large urban areas, roads and railways (2019)",
+      "sourceUrl": "https://www.gov.uk/government/publications/noise-action-plans-large-urban-areas-roads-and-railways-2019",
+      "supportingQuote": "Noise action plans provide a framework to manage environmental noise and its effects. They also aim to protect quiet areas in agglomerations (large urban areas) where the noise quality is good."
+    },
+    {
+      "id": "active_travel_gain_focus",
+      "issue": "Physical activity",
+      "status": "reworded_and_verified",
+      "lastChecked": "2026-12-26",
+      "trigger": {
+        "scope": "England",
+        "summary": "High modelled Physical activity gain (above national typical £1,234 per person; gains-only model with no condition baseline)"
+      },
+      "whoCanAct": "English local transport authorities and Active Travel England",
+      "action": "Develop and construct inclusive walking, wheeling, and cycling facilities alongside community engagement, school programmes, training, and promotion through Active Travel England capability and Consolidated Active Travel Fund grants.",
+      "tradeOff": "Schemes take sustained capital and revenue capability to consult, design, and deliver safely, and reallocating highway space can create local parking or traffic disruption.",
+      "sourceTitle": "Active travel funding — Active Travel England",
+      "sourceUrl": "https://www.activetravelengland.gov.uk/funding",
+      "supportingQuote": "The Consolidated Active Travel Fund supports local transport authorities with developing and constructing walking, wheeling and cycling facilities in England, as well as supporting behaviour change activities and capability building measures."
+    },
+    {
+      "id": "travel_friction_transit_safeguard",
+      "issue": "Longer travel times",
+      "status": "reworded_and_verified",
+      "lastChecked": "2026-12-26",
+      "trigger": {
+        "scope": "England",
+        "summary": "Steep modelled Longer travel times cost (cost exceeds £1,000 per person; modelled cost only with no condition baseline)"
+      },
+      "whoCanAct": "English local transport authorities and local bus operators (Bus Service Improvement Plans)",
+      "action": "Build Bus Service Improvement Plan partnerships with local bus operators and complete corridor bus-priority measures to cut bus journey times, improve punctuality and reliability, and strengthen access to employment, education, and local services.",
+      "tradeOff": "Evaluation notes capital bus schemes can face planning, procurement, and construction delays, while low-density rural corridors carry higher operating costs per passenger.",
+      "sourceTitle": "Bus service improvement plan phase 1: intervention evaluation",
+      "sourceUrl": "https://www.gov.uk/government/publications/bus-service-improvement-plan-phase-1-intervention-evaluation",
+      "supportingQuote": "The evaluation found: reduced bus journey times on corridors with completed bus priority measures improved bus punctuality and reliability increased bus patronage improved passenger satisfaction improved access to employment, education and other opportunities"
+    }
+  ]
+}

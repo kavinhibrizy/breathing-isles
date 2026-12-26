@@ -101,4 +101,34 @@ describe('England v2 condition datasets integrity', () => {
       zlib.gzipSync(fs.readFileSync(path.resolve('public', 'data', 'conditions-en.json'))).length;
     expect(gz).toBeLessThan(450 * 1024);
   });
+
+  it('verifies actions.json excludes ECO4, includes Warm Homes Local Grant, and records lastChecked', () => {
+    const actionsPath = path.resolve('public', 'data', 'actions.json');
+    const raw = fs.readFileSync(actionsPath, 'utf8');
+    expect(raw).not.toMatch(/ECO4/i);
+    const parsed = JSON.parse(raw) as {
+      lastChecked: string;
+      rules: Array<{
+        id: string;
+        lastChecked: string;
+        sourceUrl: string;
+        supportingQuote: string;
+        action: string;
+        tradeOff: string;
+        whoCanAct: string;
+      }>;
+    };
+    expect(parsed.lastChecked).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(parsed.rules.length).toBe(6);
+    const warmHomes = parsed.rules.find((r) => r.id === 'cold_homes_act_first');
+    expect(warmHomes?.sourceUrl).toBe('https://www.gov.uk/government/publications/warm-homes-local-grant');
+    for (const rule of parsed.rules) {
+      expect(rule.lastChecked).toBe(parsed.lastChecked);
+      expect(rule.sourceUrl).toMatch(/^https:\/\//);
+      expect(rule.supportingQuote.length).toBeGreaterThan(25);
+      expect(rule.action.length).toBeGreaterThan(20);
+      expect(rule.tradeOff.length).toBeGreaterThan(20);
+      expect(rule.whoCanAct.length).toBeGreaterThan(5);
+    }
+  });
 });
