@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useAtlasV2Store } from '../lib/atlasV2Store';
 import type { WorkspaceTab } from '../lib/v2Analysis';
 import { buildSearchParamsFromState, parseSearchParamsToState } from '../lib/v2UrlState';
-import V2Map from '../components/V2Map';
 import SearchBox from '../components/SearchBox';
 import ExplorePanel from '../components/ExplorePanel';
 import CombinePanel from '../components/CombinePanel';
@@ -16,7 +16,10 @@ import StoryPanel from '../components/StoryPanel';
 import ComparePanel from '../components/ComparePanel';
 import PrintableAreaBrief from '../components/PrintableAreaBrief';
 import StartDioramaHost from '../components/StartDioramaHost';
-import DataTablePanel from '../components/DataTablePanel';
+
+// Lazy-load MapLibre GL and DataTablePanel so the start screen does not download maplibre-gl upfront
+const V2Map = dynamic(() => import('../components/V2Map'), { ssr: false });
+const DataTablePanel = dynamic(() => import('../components/DataTablePanel'), { ssr: false });
 
 const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'explore', label: 'Explore' },
@@ -67,8 +70,11 @@ export default function HomePage() {
   const skipNextSyncRef = useRef(false);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    const hasUrlParams = typeof window !== 'undefined' && window.location.search.length > 1;
+    if (hasUrlParams || !showStartScreen || tableViewOpen) {
+      void loadData();
+    }
+  }, [loadData, showStartScreen, tableViewOpen]);
 
   // Hydrate initial state from shareable URL once data is ready
   useEffect(() => {
@@ -207,7 +213,6 @@ export default function HomePage() {
           )}
           <button
             type="button"
-            disabled={!ready}
             onClick={() => {
               if (showStartScreen) {
                 useAtlasV2Store.getState().dismissStartToExplore();
@@ -215,7 +220,7 @@ export default function HomePage() {
               setTableViewOpen((v) => !v);
             }}
             aria-pressed={tableViewOpen}
-            className={`rounded border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
+            className={`rounded border px-2.5 py-1.5 text-xs font-medium ${
               tableViewOpen
                 ? 'border-action bg-action text-white'
                 : 'border-line bg-panel text-ink hover:bg-ground'
@@ -242,7 +247,10 @@ export default function HomePage() {
           )}
           <button
             type="button"
-            onClick={() => setAboutOpen(true)}
+            onClick={() => {
+              if (!ready) void loadData();
+              setAboutOpen(true);
+            }}
             className="rounded border border-line bg-panel px-3 py-1.5 text-xs font-medium text-ink hover:bg-ground"
           >
             Sources &amp; methods

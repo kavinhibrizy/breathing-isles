@@ -545,7 +545,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
     }),
 
-  dismissStartToExplore: () =>
+  dismissStartToExplore: () => {
     set({
       showStartScreen: false,
       dioramaFlightActive: false,
@@ -554,12 +554,15 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       workspaceTab: 'explore',
       layerDomain: 'cobens',
       flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
-    }),
+    });
+    if (!get().ready) void get().loadData();
+  },
 
   startStoryTour: () => {
     const reducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!get().ready) void get().loadData();
     if (reducedMotion) {
       get().setStoryStep(0);
       return;
@@ -576,6 +579,11 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
   completeDioramaFlight: () => {
     set({ dioramaFlightActive: false });
     get().setStoryStep(0);
+    if (!get().ready) {
+      void get().loadData().then(() => {
+        if (get().storyActive) get().setStoryStep(get().storyStep);
+      });
+    }
   },
 
   setStoryStep: (rawStep) => {
@@ -714,9 +722,9 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
 
   startQuestionPollutedNoisy: () => {
     const state = get();
-    state.applyCombinePreset('polluted_noisy');
     set({
       showStartScreen: false,
+      dioramaFlightActive: false,
       storyActive: false,
       searchPromptMode: false,
       workspaceTab: 'combine',
@@ -725,13 +733,20 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       bivariateCellHover: null,
       flyRequest: { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
     });
+    if (state.ready) {
+      state.applyCombinePreset('polluted_noisy');
+    } else {
+      void state.loadData().then(() => {
+        get().applyCombinePreset('polluted_noisy');
+      });
+    }
   },
 
   startQuestionColdHomes: () => {
     const state = get();
-    state.setPriorityIssue('cold_homes');
     set({
       showStartScreen: false,
+      dioramaFlightActive: false,
       storyActive: false,
       searchPromptMode: false,
       workspaceTab: 'priority',
@@ -740,11 +755,19 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       bivariateCellHover: null,
       flyRequest: { id: flySeq++, bounds: ENGLAND_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
     });
+    if (state.ready) {
+      state.setPriorityIssue('cold_homes');
+    } else {
+      void state.loadData().then(() => {
+        get().setPriorityIssue('cold_homes');
+      });
+    }
   },
 
-  startQuestionMyPlace: () =>
+  startQuestionMyPlace: () => {
     set((state) => ({
       showStartScreen: false,
+      dioramaFlightActive: false,
       storyActive: false,
       searchPromptMode: true,
       searchFocusNonce: state.searchFocusNonce + 1,
@@ -753,7 +776,9 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       focusedLaIdx: null,
       bivariateCellHover: null,
       flyRequest: { id: flySeq++, bounds: UK_DEFAULT_BOUNDS, pitch: 0, bearing: 0 },
-    })),
+    }));
+    if (!get().ready) void get().loadData();
+  },
 
   setLayerDomain: (layerDomain) =>
     set((state) => ({

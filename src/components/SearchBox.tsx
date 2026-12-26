@@ -5,6 +5,7 @@ import { useAtlasV2Store, type SearchHit } from '../lib/atlasV2Store';
 
 export default function SearchBox() {
   const ready = useAtlasV2Store((s) => s.ready);
+  const loadData = useAtlasV2Store((s) => s.loadData);
   const searchFocusNonce = useAtlasV2Store((s) => s.searchFocusNonce);
   const searchPlaces = useAtlasV2Store((s) => s.searchPlaces);
   const selectArea = useAtlasV2Store((s) => s.selectArea);
@@ -72,8 +73,7 @@ export default function SearchBox() {
           ref={inputRef}
           type="search"
           value={query}
-          disabled={!ready}
-          placeholder={ready ? 'Search area, council or code' : 'Loading atlas...'}
+          placeholder="Search area, council or code"
           aria-label="Search area, council name, or small area code"
           role="combobox"
           aria-expanded={isDropdownVisible}
@@ -81,11 +81,15 @@ export default function SearchBox() {
           aria-autocomplete="list"
           aria-activedescendant={isDropdownVisible && results[activeIndex] ? `${listboxId}-opt-${activeIndex}` : undefined}
           onChange={(e) => {
+            if (!ready) void loadData();
             setQuery(e.target.value);
             setActiveIndex(0);
             setOpen(true);
           }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            if (!ready) void loadData();
+            setOpen(true);
+          }}
           onBlur={() => {
             window.setTimeout(() => setOpen(false), 150);
           }}
