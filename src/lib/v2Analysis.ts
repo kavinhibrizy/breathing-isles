@@ -7,6 +7,7 @@ import {
 } from './areasCodec';
 import {
   ENGLAND_AREA_COUNT,
+  describeConditionThird,
   getConditionValueAt,
   type ConditionColumnKey,
   type ConditionsMeta,
@@ -100,6 +101,7 @@ export const BIVARIATE_COLORS: readonly string[] = [
 
 import {
   countryNameForCode,
+  formatCheckedIsoDate,
   formatCobensValue,
   formatConditionThreshold,
   formatConditionValue,
@@ -107,6 +109,7 @@ import {
   formatLayerRefInfo,
   formatResidentsCount,
   formatTotalBillionsOrMillions,
+  incomeDecilePlainLabel,
 } from './formatters';
 
 export const PRIORITY_GROUP_DEFS: Array<{
@@ -1618,5 +1621,247 @@ export function buildComparisonReport(
     actionSummaries,
     tooSmallConditionCount: conditionRows.filter((r) => r.tooSmallToMatter).length,
     tooSmallCobensCount: cobensRows.filter((r) => r.tooSmallToMatter).length,
+  };
+}
+
+export interface PrintBriefConditionItem {
+  key: ExploreConditionKey;
+  label: string;
+  formattedValue: string;
+  verdict: string;
+  typicalText: string;
+  noteTag?: string;
+}
+
+export interface PrintBriefCobensItem {
+  key: ValueColumnKey;
+  label: string;
+  formattedPerPerson: string;
+  valPerPerson: number;
+  isNearZero: boolean;
+}
+
+export interface PrintBriefOptionItem {
+  id: string;
+  issue: string;
+  whoCanAct: string;
+  action: string;
+  tradeOff: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  lastCheckedFormatted: string;
+}
+
+export interface AreaPrintBriefData {
+  code: string;
+  areaName: string;
+  laName: string;
+  countryName: string;
+  population: number;
+  isEngland: boolean;
+  hasCobensData: boolean;
+  incomeLine: string;
+  issueLine: string;
+  optionLine: string;
+  actFirstIssues: string[];
+  netPerPersonFormatted: string;
+  areaTotalFormatted: string;
+  englandMedianNetFormatted: string;
+  conditions: PrintBriefConditionItem[];
+  cobensRows: PrintBriefCobensItem[];
+  options: PrintBriefOptionItem[];
+  limitations: string[];
+  creditLine: string;
+  actionsLastCheckedFormatted: string;
+}
+
+export function buildAreaPrintBriefData(
+  areaIdx: number,
+  decodedAreas: DecodedAreas,
+  meta: AreasMeta,
+  decodedCond: DecodedConditions | null,
+  condMeta: ConditionsMeta | null,
+  actionsData: ActionsDataset | null,
+  names: string[] | null,
+  cache: Partial<Record<ValueColumnKey, Float64Array>>
+): AreaPrintBriefData {
+  const code = meta.codes[areaIdx];
+  const areaName = names?.[areaIdx] ?? code;
+  const laName = meta.localAuthorities[decodedAreas.laIdx[areaIdx]]?.name ?? 'Unknown council';
+  const countryName = countryNameForCode(code);
+  const population = decodedAreas.population[areaIdx];
+  const hasCobensData = decodedAreas.hasData[areaIdx] === 1;
+  const isEngland = areaIdx < ENGLAND_AREA_COUNT && Boolean(decodedCond && condMeta);
+
+  const toPerPerson = (key: ValueColumnKey): number => {
+    if (!hasCobensData || population <= 0) return Number.NaN;
+    const arr = getOrDecodeCobensRaw(key, decodedAreas, meta, cache);
+    return (arr[areaIdx] * 1_000_000) / population;
+  };
+  const netPp = toPerPerson('sum');
+  const netMillions = hasCobensData
+    ? getOrDecodeCobensRaw('sum', decodedAreas, meta, cache)[areaIdx]
+    : Number.NaN;
+
+  const condSpecs: Array<{
+    key: ExploreConditionKey;
+    noteTag?: string;
+  }> = [
+    { key: 'fuel_poverty' },
+    { key: 'noise_55db', noteTag: '55 dB level · transport noise only' },
+    { key: 'pm25' },
+    { key: 'no2' },
+  ];
+
+  const conditions: PrintBriefConditionItem[] = [];
+  const summaryCondRows: Array<{
+    key: ExploreConditionKey;
+    label: string;
+    value: number;
+    median: number;
+    verdict: string;
+  }> = [];
+  const actFirstIssues: string[] = [];
+  let incomeLine = 'Condition data not yet added outside England.';
+
+  if (isEngland && decodedCond && condMeta) {
+    const decile = decodedCond.incomeDecile[areaIdx];
+    const scorePct = decodedCond.incomeScore[areaIdx];
+    incomeLine = `${incomeDecilePlainLabel(decile)} (estimated ${scorePct.toFixed(1)}% low-income households, Band ${decile} of 10).`;
+
+    for (const spec of condSpecs) {
+      const col = condMeta.columns.find((c) => c.key === spec.key)!;
+      const val = getConditionValueAt(decodedCond, areaIdx, spec.key);
+      const verdict = describeConditionThird(val, col.p33, col.topThirdCutoff);
+      conditions.push({
+        key: spec.key,
+        label: col.label,
+        formattedValue: formatConditionValue(val, spec.key),
+        verdict,
+        typicalText: `Most places ~${formatConditionThreshold(col.median, spec.key)}`,
+        noteTag: spec.noteTag,
+      });
+      summaryCondRows.push({
+        key: spec.key,
+        label: col.label,
+        value: val,
+        median: col.median,
+        verdict,
+      });
+    }
+
+    if (hasCobensData) {
+      const pAirPm = condMeta.priorityIssues.find((p) => p.id === 'air_pm25')!;
+      const pAirNo2 = condMeta.priorityIssues.find((p) => p.id === 'air_no2')!;
+      const pNoise = condMeta.priorityIssues.find((p) => p.id === 'noise')!;
+      const pCold = condMeta.priorityIssues.find((p) => p.id === 'cold_homes')!;
+
+      if (
+        (decodedCond.pm25[areaIdx] >= pAirPm.pressureTopThird ||
+          decodedCond.no2[areaIdx] >= pAirNo2.pressureTopThird) &&
+        toPerPerson('air_quality') >= pAirPm.gainTopThirdGbp
+      ) {
+        actFirstIssues.push('Air quality');
+      }
+      if (
+        decodedCond.noise55Pct[areaIdx] >= pNoise.pressureTopThird &&
+        toPerPerson('noise') >= pNoise.gainTopThirdGbp
+      ) {
+        actFirstIssues.push('Transport noise');
+      }
+      if (
+        decodedCond.fuelPoverty[areaIdx] >= pCold.pressureTopThird &&
+        toPerPerson('excess_cold') + toPerPerson('dampness') >= pCold.gainTopThirdGbp
+      ) {
+        actFirstIssues.push('Cold homes');
+      }
+    }
+  }
+
+  const matchedActions = matchActionsForArea(
+    areaIdx,
+    actionsData,
+    decodedAreas,
+    meta,
+    decodedCond,
+    condMeta,
+    cache
+  );
+
+  const quickSummary = computeAreaQuickSummary({
+    isEngland,
+    hasCobensData,
+    netPerPersonTrue: netPp,
+    condRows: summaryCondRows,
+    actFirstIssues,
+    matchedActions,
+  });
+
+  const cobensRows: PrintBriefCobensItem[] = VALUE_COLUMNS.filter((k) => k !== 'sum').map((key) => {
+    const colMeta = meta.columns.find((c) => c.key === key)!;
+    const val = toPerPerson(key);
+    return {
+      key,
+      label: colMeta.label,
+      formattedPerPerson: !hasCobensData
+        ? 'No data'
+        : colMeta.isNearZero
+          ? 'Under £0.01'
+          : formatGbpPerPerson(val),
+      valPerPerson: val,
+      isNearZero: colMeta.isNearZero,
+    };
+  });
+
+  const options: PrintBriefOptionItem[] = matchedActions.map((r) => ({
+    id: r.id,
+    issue: r.issue,
+    whoCanAct: r.whoCanAct,
+    action: r.action,
+    tradeOff: r.tradeOff,
+    sourceTitle: r.sourceTitle,
+    sourceUrl: r.sourceUrl,
+    lastCheckedFormatted: formatCheckedIsoDate(r.lastChecked),
+  }));
+
+  const limitations: string[] = [
+    '2025–2050 benefit and cost figures are modelled present values (2025 base), not measured outcomes; unit (£m) is inferred from the UK total matching £160bn.',
+    'Fine-particle pollution (PM2.5) and NO2 are modelled on 1 km grid squares and do not capture busy street kerbsides; transport noise covers combined road, rail and air above 55 dB only.',
+    'Fuel poverty uses DESNZ Official Statistics in Development (reliable for broad patterns, not comparing small differences between neighbouring areas); heat hazard is omitted (no England-wide open dataset, under £0.01/person modelled benefit).',
+  ];
+  if (!isEngland) {
+    limitations.push(
+      'Wales, Scotland and Northern Ireland: current condition baselines and action rules are not yet added.'
+    );
+  }
+  if (!hasCobensData) {
+    limitations.push(
+      'This small area has no published CO-BENS modelled row (reported as No data, never zero).'
+    );
+  }
+
+  return {
+    code,
+    areaName,
+    laName,
+    countryName,
+    population,
+    isEngland,
+    hasCobensData,
+    incomeLine,
+    issueLine: quickSummary.issueLine,
+    optionLine: quickSummary.optionLine,
+    actFirstIssues,
+    netPerPersonFormatted: hasCobensData ? `${formatGbpPerPerson(netPp)} per person` : 'No data',
+    areaTotalFormatted: hasCobensData ? formatTotalBillionsOrMillions(netMillions) : 'No data',
+    englandMedianNetFormatted: `~${formatGbpPerPerson(meta.columns[0].perPersonMedian * 1_000_000, false)} per person`,
+    conditions,
+    cobensRows,
+    options,
+    limitations,
+    creditLine: meta.credit,
+    actionsLastCheckedFormatted: actionsData
+      ? formatCheckedIsoDate(actionsData.lastChecked)
+      : 'Not verified',
   };
 }

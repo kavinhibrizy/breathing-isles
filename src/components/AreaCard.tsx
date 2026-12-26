@@ -222,7 +222,14 @@ export default function AreaCard() {
         >
           Back to {backTabLabel}
         </button>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="rounded border border-line bg-panel px-2 py-0.5 text-[11px] font-medium text-ink hover:border-ink/50 hover:bg-ground"
+          >
+            Print A4 brief
+          </button>
           <button
             type="button"
             onClick={() => startCompareFromArea(idx)}

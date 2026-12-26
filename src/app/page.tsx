@@ -14,6 +14,7 @@ import AboutModal from '../components/AboutModal';
 import StartScreen from '../components/StartScreen';
 import StoryPanel from '../components/StoryPanel';
 import ComparePanel from '../components/ComparePanel';
+import PrintableAreaBrief from '../components/PrintableAreaBrief';
 
 const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'explore', label: 'Explore' },
@@ -50,7 +51,8 @@ export default function HomePage() {
       : null;
 
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-ground text-ink">
+    <>
+      <div className="flex h-dvh w-screen flex-col overflow-hidden bg-ground text-ink print:hidden">
       {/* Top Editorial Header */}
       <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-4 py-2.5 md:flex-nowrap md:px-5">
         <div className="flex items-baseline gap-2.5">
@@ -218,6 +220,9 @@ export default function HomePage() {
       </main>
 
       <AboutModal />
-    </div>
+      </div>
+
+      <PrintableAreaBrief />
+    </>
   );
 }
