@@ -29,7 +29,10 @@ describe('Copernicus DEM 3D diorama assets (Part 2)', () => {
       totalBytes += buf.length;
     }
 
-    // Strict 2 MB total diorama asset budget
+    // Strict 2 MB total diorama asset budget (including MIT Three.js waternormals.jpg)
+    const waterNormalsPath = path.join(path.resolve('public'), 'textures', 'waternormals.jpg');
+    expect(fs.existsSync(waterNormalsPath)).toBe(true);
+    totalBytes += fs.statSync(waterNormalsPath).size;
     expect(totalBytes).toBeLessThan(2 * 1024 * 1024);
   });
 });

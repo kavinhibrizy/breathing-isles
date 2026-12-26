@@ -106,7 +106,8 @@ export default function AboutModal() {
               Start-screen terrain heightmap uses{' '}
               <span className="font-medium text-ink">Copernicus DEM GLO-30</span> overviews via AWS Open
               Data (© DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018 provided under
-              COPERNICUS by the European Union and ESA). Ireland is shown in muted grey.
+              COPERNICUS by the European Union and ESA). Ireland is shown in muted grey. Ocean normal
+              texture from Three.js examples (MIT).
             </p>
           </section>
         </div>
