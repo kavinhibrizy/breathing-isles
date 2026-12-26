@@ -95,12 +95,18 @@ export default function AboutModal() {
           </section>
 
           <section>
-            <h3 className="font-semibold text-ink">3. Small-Area Boundaries</h3>
+            <h3 className="font-semibold text-ink">3. Small-Area Boundaries &amp; Start-Screen Elevation</h3>
             <p className="mt-1 text-xs text-muted">
               Vector tiles (<span className="font-medium text-ink">areas.pmtiles</span>) combine all{' '}
               {(meta?.count ?? 0).toLocaleString('en-GB')} polygons with zero null geometries: ONS Lower
               layer Super Output Areas (Dec 2021) for England &amp; Wales (OGL v3.0), Scottish Government
               2011 Data Zones, and NISRA Census 2021 Data Zones (OGL v3.0).
+            </p>
+            <p className="mt-1.5 text-xs text-muted">
+              Start-screen terrain heightmap uses{' '}
+              <span className="font-medium text-ink">Copernicus DEM GLO-30</span> overviews via AWS Open
+              Data (© DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018 provided under
+              COPERNICUS by the European Union and ESA). Ireland is shown in muted grey.
             </p>
           </section>
         </div>

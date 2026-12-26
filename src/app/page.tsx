@@ -15,6 +15,7 @@ import StartScreen from '../components/StartScreen';
 import StoryPanel from '../components/StoryPanel';
 import ComparePanel from '../components/ComparePanel';
 import PrintableAreaBrief from '../components/PrintableAreaBrief';
+import StartDioramaHost from '../components/StartDioramaHost';
 
 const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'explore', label: 'Explore' },
@@ -111,13 +112,23 @@ export default function HomePage() {
                 ? 'h-[30%]'
                 : 'h-[48%]'
           }`}
-          aria-label="Interactive choropleth map"
+          aria-label={
+            showStartScreen && selectedAreaIdx === null
+              ? '3D terrain diorama of Great Britain, Northern Ireland and Ireland'
+              : 'Interactive choropleth map'
+          }
         >
-          <V2Map />
-          {!ready && !error && (
-            <div className="absolute inset-0 flex items-center justify-center bg-water/80 text-sm text-ink">
-              Loading boundaries and England condition data…
-            </div>
+          {showStartScreen && selectedAreaIdx === null ? (
+            <StartDioramaHost />
+          ) : (
+            <>
+              <V2Map />
+              {!ready && !error && (
+                <div className="absolute inset-0 flex items-center justify-center bg-water/80 text-sm text-ink">
+                  Loading boundaries and England condition data…
+                </div>
+              )}
+            </>
           )}
         </section>
 

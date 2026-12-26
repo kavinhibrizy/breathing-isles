@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-26T13:50:56.645Z",
+  "width": 320,
+  "height": 416,
+  "maxElevationM": 1190,
+  "observedMaxM": 1185.9,
+  "worldWidth": 14,
+  "worldDepth": 18.2,
+  "verticalExaggeration": 12,
+  "earthWidthKm": 1090,
+  "source": "Copernicus DEM GLO-30 (ESA / Airbus)",
+  "sourceUrl": "https://registry.opendata.aws/copernicus-dem/",
+  "licence": "Copernicus DEM Licence (free, open, attribution required)",
+  "credit": "Elevation data: © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018 provided under COPERNICUS by the European Union and ESA; accessed via AWS Open Data.",
+  "tilesUsed": 101,
+  "ukLandPixels": 23466,
+  "irelandLandPixels": 6894,
+  "cities": [
+    {
+      "name": "London",
+      "lon": -0.1276,
+      "lat": 51.5072,
+      "x": 4.03,
+      "z": 6.0121,
+      "elevM": 12.7
+    },
+    {
+      "name": "Manchester",
+      "lon": -2.2426,
+      "lat": 53.4808,
+      "x": 2.046,
+      "z": 3.0447,
+      "elevM": 41
+    },
+    {
+      "name": "Birmingham",
+      "lon": -1.8904,
+      "lat": 52.4862,
+      "x": 2.3658,
+      "z": 4.5516,
+      "elevM": 119.7
+    },
+    {
+      "name": "Edinburgh",
+      "lon": -3.1883,
+      "lat": 55.9533,
+      "x": 1.257,
+      "z": -0.7088,
+      "elevM": 20.5
+    },
+    {
+      "name": "Glasgow",
+      "lon": -4.2518,
+      "lat": 55.8642,
+      "x": 0.3508,
+      "z": -0.5963,
+      "elevM": 16.7
+    },
+    {
+      "name": "Cardiff",
+      "lon": -3.1791,
+      "lat": 51.4816,
+      "x": 1.1525,
+      "z": 6.0645,
+      "elevM": 9.8
+    },
+    {
+      "name": "Belfast",
+      "lon": -5.9301,
+      "lat": 54.5973,
+      "x": -1.1832,
+      "z": 1.2574,
+      "elevM": 3.5
+    }
+  ]
+}
