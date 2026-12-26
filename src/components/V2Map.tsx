@@ -8,7 +8,10 @@ import { feature } from 'topojson-client';
 import type * as TopoJSON from 'topojson-specification';
 import type * as GeoJSON from 'geojson';
 import {
+  CONDITION_THIRD_COLORS,
+  COST_CLASS_COLORS,
   FOCUS_CITIES,
+  GAIN_CLASS_COLORS,
   UK_DEFAULT_BOUNDS,
   useAtlasV2Store,
 } from '../lib/atlasV2Store';
@@ -16,8 +19,7 @@ import {
   formatCobensValue,
   formatConditionThreshold,
   formatConditionValue,
-  formatGbpPerPerson,
-  formatMillionsPerArea,
+  formatQuantileCut,
 } from '../lib/formatters';
 
 interface HoverTip {
@@ -45,6 +47,7 @@ export default function V2Map() {
   const layerDomain = useAtlasV2Store((s) => s.layerDomain);
   const activeCobensKey = useAtlasV2Store((s) => s.activeCobensKey);
   const cobensUnit = useAtlasV2Store((s) => s.cobensUnit);
+  const quantileCache = useAtlasV2Store((s) => s.quantileCache);
   const activeConditionKey = useAtlasV2Store((s) => s.activeConditionKey);
   const incomeFilter = useAtlasV2Store((s) => s.incomeFilter);
   const selectedAreaIdx = useAtlasV2Store((s) => s.selectedAreaIdx);
@@ -329,6 +332,7 @@ export default function V2Map() {
 
   const activeCobensMeta = meta?.columns.find((c) => c.key === activeCobensKey);
   const activeCondMeta = condMeta?.columns.find((c) => c.key === activeConditionKey);
+  const activeQuantileSpec = quantileCache[`${activeCobensKey}:${cobensUnit}`] ?? null;
 
   // Build hover readout string safely
   let hoverReadout = '';
@@ -406,71 +410,110 @@ export default function V2Map() {
 
       {/* Bottom-left Plain-Language Legend Card */}
       {meta && condMeta && (
-        <div className="pointer-events-auto absolute bottom-3 left-3 z-10 min-w-[235px] max-w-[calc(100%-64px)] rounded border border-line bg-panel/95 p-2 text-xs shadow-sm sm:min-w-[290px] sm:max-w-[330px] sm:p-3">
+        <div className="pointer-events-auto absolute bottom-3 left-3 z-10 min-w-[235px] max-w-[calc(100%-64px)] rounded border border-line bg-panel/95 p-2.5 text-xs shadow-sm sm:min-w-[275px] sm:max-w-[310px] sm:p-3">
           {layerDomain === 'cobens' && activeCobensMeta ? (
             <>
               <div className="flex items-baseline justify-between gap-2">
                 <span className="font-semibold text-ink">{activeCobensMeta.label}</span>
-                <span className="text-[11px] text-muted">2025–2050 model</span>
+                <span className="text-[11px] text-muted">
+                  2025–2050 · {cobensUnit === 'per_person' ? 'per person' : 'per area'}
+                </span>
               </div>
 
-              {activeCobensMeta.isNearZero ? (
+              {activeCobensMeta.isNearZero || !activeQuantileSpec ? (
                 <p className="mt-1.5 text-[11px] text-muted">
                   Near £0 everywhere across the UK (scale held unstretched).
                 </p>
               ) : (
-                <div className="mt-2">
-                  <div className="flex h-2.5 w-full overflow-hidden rounded-sm border border-line">
-                    {activeCobensMeta.negatives > 0 && (
-                      <div
-                        className="flex-1"
-                        style={{
-                          background: 'linear-gradient(to right, #A64B17, #DE8F4E, #FAF0E6)',
-                        }}
-                      />
-                    )}
-                    {activeCobensMeta.negatives > 0 &&
-                      activeCobensMeta.total + activeCobensMeta.max > 0 && (
-                        <div className="w-px bg-ink/40" />
+                (() => {
+                  const palette =
+                    activeQuantileSpec.mode === 'gains' ? GAIN_CLASS_COLORS : COST_CLASS_COLORS;
+                  const signMul = activeQuantileSpec.mode === 'gains' ? 1 : -1;
+                  const [b0, b1, b2, b3, b4, b5] = activeQuantileSpec.breaks;
+                  const f = (n: number) => formatQuantileCut(signMul * n, cobensUnit);
+                  const bandLabels = [
+                    { name: 'Highest fifth', range: `${f(b4)} to ${f(b5)}`, color: palette[4] },
+                    { name: 'Fourth fifth', range: `${f(b3)} – ${f(b4)}`, color: palette[3] },
+                    { name: 'Middle fifth', range: `${f(b2)} – ${f(b3)}`, color: palette[2] },
+                    { name: 'Second fifth', range: `${f(b1)} – ${f(b2)}`, color: palette[1] },
+                    { name: 'Lowest fifth', range: `${f(b0)} – ${f(b1)}`, color: palette[0] },
+                  ];
+
+                  return (
+                    <>
+                      {/* Desktop: 5 explicit quantile rows in plain words */}
+                      <div className="mt-2 hidden space-y-1 text-[11px] tabular-nums sm:block">
+                        {bandLabels.map((band) => (
+                          <div key={band.name} className="flex items-center gap-2">
+                            <span
+                              className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                              style={{ backgroundColor: band.color }}
+                            />
+                            <span className="font-medium text-ink">{band.name}</span>
+                            <span className="ml-auto text-muted">{band.range}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Mobile compact 5-class bar */}
+                      <div className="mt-2 sm:hidden">
+                        <div className="grid h-2.5 w-full grid-cols-5 gap-0.5">
+                          {palette.map((hex, k) => (
+                            <div
+                              key={k}
+                              className="rounded-xs border border-line/70"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                        <div className="mt-1 flex justify-between gap-2 text-[10px] tabular-nums text-muted">
+                          <span>Lowest fifth ({f(b0)})</span>
+                          <span>Highest fifth ({f(b4)}+)</span>
+                        </div>
+                      </div>
+
+                      {(activeQuantileSpec.oppositeCount > 0 || activeQuantileSpec.zeroCount > 0) && (
+                        <div className="mt-1.5 space-y-0.5 border-t border-line pt-1.5 text-[11px] text-muted">
+                          {activeQuantileSpec.oppositeCount > 0 && (
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="h-2.5 w-3.5 shrink-0 rounded-xs border border-line"
+                                style={{
+                                  backgroundColor:
+                                    activeQuantileSpec.mode === 'gains'
+                                      ? COST_CLASS_COLORS[4]
+                                      : GAIN_CLASS_COLORS[4],
+                                }}
+                              />
+                              <span>
+                                {activeQuantileSpec.mode === 'gains'
+                                  ? `${activeQuantileSpec.oppositeCount.toLocaleString('en-GB')} areas with net cost (< £0)`
+                                  : `${activeQuantileSpec.oppositeCount.toLocaleString('en-GB')} areas with net gain (> £0)`}
+                              </span>
+                            </div>
+                          )}
+                          {activeQuantileSpec.zeroCount > 100 && (
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="h-2.5 w-3.5 shrink-0 rounded-xs border border-line"
+                                style={{ backgroundColor: '#ECEFEE' }}
+                              />
+                              <span>
+                                £0 change ({activeQuantileSpec.zeroCount.toLocaleString('en-GB')} areas)
+                              </span>
+                            </div>
+                          )}
+                        </div>
                       )}
-                    {activeCobensMeta.max > 0 && (
-                      <div
-                        className="flex-1"
-                        style={{
-                          background: 'linear-gradient(to right, #E6F2F1, #68B4AE, #0B6E69)',
-                        }}
-                      />
-                    )}
-                  </div>
-                  <div className="mt-1 flex items-baseline justify-between gap-2.5 text-[10px] tabular-nums text-muted sm:text-[11px]">
-                    {activeCobensMeta.negatives > 0 ? (
-                      <span>
-                        Cost{' '}
-                        {cobensUnit === 'per_person'
-                          ? formatGbpPerPerson(-activeCobensMeta.displayClipPerPersonGbp)
-                          : formatMillionsPerArea(-activeCobensMeta.displayClipPerArea)}
-                      </span>
-                    ) : (
-                      <span>£0</span>
-                    )}
-                    {activeCobensMeta.negatives > 0 && activeCobensMeta.max > 0 && <span>£0</span>}
-                    {activeCobensMeta.max > 0 ? (
-                      <span>
-                        Gain{' '}
-                        {cobensUnit === 'per_person'
-                          ? formatGbpPerPerson(activeCobensMeta.displayClipPerPersonGbp)
-                          : formatMillionsPerArea(activeCobensMeta.displayClipPerArea)}
-                        +
-                      </span>
-                    ) : (
-                      <span>£0</span>
-                    )}
-                  </div>
-                </div>
+                    </>
+                  );
+                })()
               )}
 
               <p className="mt-1.5 hidden text-[11px] text-muted sm:block">
-                Colours curve smoothly to show mid-range differences; top 2% share the strongest tint.
+                {activeQuantileSpec?.mode === 'costs'
+                  ? 'Five equal fifths of areas with costs.'
+                  : 'Five equal fifths of areas with gains.'}
               </p>
             </>
           ) : activeCondMeta ? (
@@ -479,30 +522,48 @@ export default function V2Map() {
                 <span className="font-semibold text-ink">{activeCondMeta.label}</span>
                 <span className="text-[11px] text-muted">England · {activeCondMeta.sourceYear}</span>
               </div>
-              <div className="mt-2">
-                <div
-                  className="h-2.5 w-full rounded-sm border border-line"
-                  style={{
-                    background: 'linear-gradient(to right, #F2F4EE, #DFBA74, #C25A28, #8B2F16)',
-                  }}
-                />
-                <div className="mt-1 flex items-baseline justify-between gap-2.5 text-[10px] tabular-nums text-muted sm:text-[11px]">
-                  <span>{formatConditionThreshold(activeCondMeta.min, activeCondMeta.key)}</span>
-                  <span>Med {formatConditionThreshold(activeCondMeta.median, activeCondMeta.key)}</span>
-                  <span className="font-medium text-pressure">
-                    Top third {formatConditionThreshold(activeCondMeta.topThirdCutoff, activeCondMeta.key)}+
+              <div className="mt-2 space-y-1 text-[11px] tabular-nums">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                    style={{ backgroundColor: CONDITION_THIRD_COLORS.highest }}
+                  />
+                  <span className="font-medium text-ink">Highest third</span>
+                  <span className="ml-auto text-muted">
+                    {formatConditionThreshold(activeCondMeta.topThirdCutoff, activeCondMeta.key)}+
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                    style={{ backgroundColor: CONDITION_THIRD_COLORS.middle }}
+                  />
+                  <span className="font-medium text-ink">Middle third</span>
+                  <span className="ml-auto text-muted">
+                    {formatConditionThreshold(activeCondMeta.p33, activeCondMeta.key)} –{' '}
+                    {formatConditionThreshold(activeCondMeta.topThirdCutoff, activeCondMeta.key)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-3 w-3.5 shrink-0 rounded-xs border border-line"
+                    style={{ backgroundColor: CONDITION_THIRD_COLORS.lowest }}
+                  />
+                  <span className="font-medium text-ink">Lowest third</span>
+                  <span className="ml-auto text-muted">
+                    Under {formatConditionThreshold(activeCondMeta.p33, activeCondMeta.key)}
                   </span>
                 </div>
               </div>
               {activeCondMeta.key === 'noise_55db' && (
                 <p className="mt-1.5 text-[11px] font-medium text-ink">
-                  55 dB cut-off · covers transport noise only
+                  55 dB cut-off · combined transport noise only
                 </p>
               )}
-              <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted">
+              <div className="mt-1.5 flex items-center gap-1.5 border-t border-line pt-1.5 text-[11px] text-muted">
                 <span
                   className="inline-block h-2.5 w-3 shrink-0 rounded-xs border border-line"
-                  style={{ backgroundColor: '#E2E8E7' }}
+                  style={{ backgroundColor: CONDITION_THIRD_COLORS.noData }}
                 />
                 <span>Wales, Scotland &amp; NI: Condition data not yet added</span>
               </div>

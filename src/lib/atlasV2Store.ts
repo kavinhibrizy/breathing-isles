@@ -33,7 +33,7 @@ export const COBENS_GROUPS: Array<{
     keys: ['physical_activity', 'diet_change'],
     noConditionNote: 'Gains only — no baseline condition data',
   },
-  { group: 'Home', keys: ['excess_cold', 'dampness', 'excess_heat'] },
+  { group: 'Home', keys: ['excess_cold', 'dampness'] },
   {
     group: 'Travel',
     keys: ['hassle_costs', 'congestion', 'road_safety', 'road_repairs'],
@@ -41,6 +41,23 @@ export const COBENS_GROUPS: Array<{
   },
   { group: 'Environment', keys: ['air_quality', 'noise'] },
 ];
+
+export const GAIN_CLASS_COLORS = ['#E4F1EF', '#B2DAD6', '#6CB5AE', '#2E8D86', '#0B6E69'] as const;
+export const COST_CLASS_COLORS = ['#FAF0E6', '#F0CEAE', '#E19E67', '#C66E33', '#A64B17'] as const;
+export const CONDITION_THIRD_COLORS = {
+  lowest: '#F6E9C8',
+  middle: '#DF8E44',
+  highest: '#9E3314',
+  noData: '#D5DFDF',
+} as const;
+
+export interface CobensQuantileSpec {
+  mode: 'gains' | 'costs' | 'near_zero';
+  breaks: [number, number, number, number, number, number]; // [q0, q20, q40, q60, q80, q100] signed in active direction
+  activeCount: number;
+  oppositeCount: number;
+  zeroCount: number;
+}
 
 export const CONDITION_GROUPS: Array<{
   group: 'Environment' | 'Home';
@@ -64,46 +81,61 @@ export const FOCUS_CITIES: Array<{
   { name: 'Belfast', lon: -5.9301, lat: 54.5973, zoom: 10.9 },
 ];
 
-const BENEFIT_LOW = [230, 242, 241] as const; // #E6F2F1
-const BENEFIT_MID = [104, 180, 174] as const; // #68B4AE
-const BENEFIT_HIGH = [11, 110, 105] as const; // #0B6E69
+const quantile = (sorted: number[], p: number): number => {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));
+  return sorted[idx];
+};
 
-const COST_LOW = [250, 240, 230] as const; // #FAF0E6
-const COST_MID = [222, 143, 78] as const; // #DE8F4E
-const COST_HIGH = [166, 75, 23] as const; // #A64B17
+function buildCobensQuantileSpec(
+  decodedAreas: DecodedAreas,
+  meta: AreasMeta,
+  rawArr: Float64Array,
+  key: ValueColumnKey,
+  unit: CobensUnit
+): CobensQuantileSpec {
+  const colMeta = meta.columns.find((c) => c.key === key);
+  if (colMeta?.isNearZero) {
+    return {
+      mode: 'near_zero',
+      breaks: [0, 0, 0, 0, 0, 0],
+      activeCount: 0,
+      oppositeCount: 0,
+      zeroCount: decodedAreas.count,
+    };
+  }
 
-const COND_LOW = [242, 244, 238] as const; // #F2F4EE
-const COND_MID = [223, 186, 116] as const; // #DFBA74
-const COND_HIGH = [194, 90, 40] as const; // #C25A28
-const COND_TOP = [139, 47, 22] as const; // #8B2F16
+  const pos: number[] = [];
+  const negAbs: number[] = [];
+  let zeroCount = 0;
+  for (let i = 0; i < decodedAreas.count; i++) {
+    if (decodedAreas.hasData[i] !== 1) continue;
+    let v = rawArr[i];
+    if (unit === 'per_person') {
+      const pop = decodedAreas.population[i];
+      v = pop > 0 ? (v * 1_000_000) / pop : 0;
+    }
+    if (v > 1e-6) pos.push(v);
+    else if (v < -1e-6) negAbs.push(Math.abs(v));
+    else zeroCount++;
+  }
 
-function toHex(rgb: readonly [number, number, number]): string {
-  const h = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
-  return `#${h(rgb[0])}${h(rgb[1])}${h(rgb[2])}`;
-}
-
-function lerp3(
-  a: readonly [number, number, number],
-  b: readonly [number, number, number],
-  t: number
-): string {
-  const c = Math.max(0, Math.min(1, t));
-  return toHex([
-    a[0] + (b[0] - a[0]) * c,
-    a[1] + (b[1] - a[1]) * c,
-    a[2] + (b[2] - a[2]) * c,
-  ]);
-}
-
-function rampTwoStop(
-  c0: readonly [number, number, number],
-  c1: readonly [number, number, number],
-  c2: readonly [number, number, number],
-  t: number
-): string {
-  const u = Math.max(0, Math.min(1, t));
-  if (u <= 0.5) return lerp3(c0, c1, u * 2);
-  return lerp3(c1, c2, (u - 0.5) * 2);
+  const isGains = pos.length >= negAbs.length;
+  const active = (isGains ? pos : negAbs).sort((a, b) => a - b);
+  return {
+    mode: isGains ? 'gains' : 'costs',
+    breaks: [
+      quantile(active, 0),
+      quantile(active, 0.2),
+      quantile(active, 0.4),
+      quantile(active, 0.6),
+      quantile(active, 0.8),
+      quantile(active, 1),
+    ],
+    activeCount: active.length,
+    oppositeCount: isGains ? negAbs.length : pos.length,
+    zeroCount,
+  };
 }
 
 export interface SearchHit {
@@ -133,6 +165,7 @@ interface AtlasV2State {
   coastlineTopo: unknown;
   areaLonLat: Float32Array | null;
   columnCache: Partial<Record<ValueColumnKey, Float64Array>>;
+  quantileCache: Record<string, CobensQuantileSpec>;
   codeToIndex: Map<string, number>;
 
   layerDomain: LayerDomain;
@@ -163,6 +196,7 @@ interface AtlasV2State {
   resetView: () => void;
 
   getCobensValues: (key: ValueColumnKey) => Float64Array | null;
+  getCobensQuantileSpec: (key: ValueColumnKey, unit: CobensUnit) => CobensQuantileSpec | null;
   getAreaCobensDisplayValue: (areaIdx: number, key: ValueColumnKey) => number;
   getActiveAreaColorAndOpacity: (areaIdx: number) => { color: string; opacity: number };
   passesIncomeFilter: (areaIdx: number) => boolean;
@@ -186,6 +220,7 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
   coastlineTopo: null,
   areaLonLat: null,
   columnCache: {},
+  quantileCache: {},
   codeToIndex: new Map(),
 
   layerDomain: 'cobens',
@@ -255,6 +290,8 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
       }
 
       const sumCol = decodeColumnValues(decodedAreas, meta, VALUE_COLUMNS.indexOf('sum'));
+      const sumSpecPp = buildCobensQuantileSpec(decodedAreas, meta, sumCol, 'sum', 'per_person');
+      const sumSpecArea = buildCobensQuantileSpec(decodedAreas, meta, sumCol, 'sum', 'per_area');
 
       set({
         ready: true,
@@ -268,6 +305,10 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
         areaLonLat,
         codeToIndex,
         columnCache: { sum: sumCol },
+        quantileCache: {
+          'sum:per_person': sumSpecPp,
+          'sum:per_area': sumSpecArea,
+        },
       });
     } catch (err) {
       set({
@@ -287,7 +328,29 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
     })),
 
   setActiveCobensKey: (activeCobensKey) => {
-    get().getCobensValues(activeCobensKey);
+    const { decodedAreas, meta, columnCache, quantileCache } = get();
+    if (decodedAreas && meta) {
+      const colArr =
+        columnCache[activeCobensKey] ??
+        decodeColumnValues(decodedAreas, meta, VALUE_COLUMNS.indexOf(activeCobensKey));
+      const specPp =
+        quantileCache[`${activeCobensKey}:per_person`] ??
+        buildCobensQuantileSpec(decodedAreas, meta, colArr, activeCobensKey, 'per_person');
+      const specArea =
+        quantileCache[`${activeCobensKey}:per_area`] ??
+        buildCobensQuantileSpec(decodedAreas, meta, colArr, activeCobensKey, 'per_area');
+      set({
+        layerDomain: 'cobens',
+        activeCobensKey,
+        columnCache: { ...columnCache, [activeCobensKey]: colArr },
+        quantileCache: {
+          ...quantileCache,
+          [`${activeCobensKey}:per_person`]: specPp,
+          [`${activeCobensKey}:per_area`]: specArea,
+        },
+      });
+      return;
+    }
     set({ layerDomain: 'cobens', activeCobensKey });
   },
 
@@ -403,6 +466,18 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
     return decile >= 5;
   },
 
+  getCobensQuantileSpec: (key, unit) => {
+    const cacheKey = `${key}:${unit}`;
+    const existing = get().quantileCache[cacheKey];
+    if (existing) return existing;
+
+    const { decodedAreas, meta, columnCache } = get();
+    if (!decodedAreas || !meta) return null;
+    const rawArr =
+      columnCache[key] ?? decodeColumnValues(decodedAreas, meta, VALUE_COLUMNS.indexOf(key));
+    return buildCobensQuantileSpec(decodedAreas, meta, rawArr, key, unit);
+  },
+
   getActiveAreaColorAndOpacity: (areaIdx) => {
     const state = get();
     const { meta, condMeta, decodedAreas, decodedCond, layerDomain, activeCobensKey, cobensUnit, activeConditionKey } =
@@ -414,46 +489,53 @@ export const useAtlasV2Store = create<AtlasV2State>((set, get) => ({
 
     if (layerDomain === 'condition') {
       if (!condMeta || !decodedCond || areaIdx >= ENGLAND_AREA_COUNT) {
-        // Non-England areas keep calm grey; condition data not yet added
-        return { color: '#E2E8E7', opacity: state.incomeFilter === 'all' ? 0.85 : 0.25 };
+        return {
+          color: CONDITION_THIRD_COLORS.noData,
+          opacity: state.incomeFilter === 'all' ? 0.85 : 0.25,
+        };
       }
       const val = getConditionValueAt(decodedCond, areaIdx, activeConditionKey);
       const col = condMeta.columns.find((c) => c.key === activeConditionKey);
-      if (!col || !Number.isFinite(val)) return { color: '#E2E8E7', opacity: activeOpacity };
-
+      if (!col || !Number.isFinite(val)) {
+        return { color: CONDITION_THIRD_COLORS.noData, opacity: activeOpacity };
+      }
       if (val >= col.topThirdCutoff) {
-        const span = Math.max(col.p98 - col.topThirdCutoff, 1e-6);
-        const u = Math.min(1, (val - col.topThirdCutoff) / span);
-        return { color: lerp3(COND_HIGH, COND_TOP, u), opacity: activeOpacity };
+        return { color: CONDITION_THIRD_COLORS.highest, opacity: activeOpacity };
       }
-      if (val >= col.median) {
-        const span = Math.max(col.topThirdCutoff - col.median, 1e-6);
-        const u = (val - col.median) / span;
-        return { color: lerp3(COND_MID, COND_HIGH, u * 0.85), opacity: activeOpacity };
+      if (val >= col.p33) {
+        return { color: CONDITION_THIRD_COLORS.middle, opacity: activeOpacity };
       }
-      const span = Math.max(col.median - col.min, 1e-6);
-      const u = (val - col.min) / span;
-      return { color: lerp3(COND_LOW, COND_MID, u * 0.7), opacity: activeOpacity };
+      return { color: CONDITION_THIRD_COLORS.lowest, opacity: activeOpacity };
     }
 
-    // CO-BENS layer
+    // CO-BENS layer — 5 quantile classes for active gains (or costs)
     if (decodedAreas.hasData[areaIdx] !== 1) {
-      return { color: '#D5DCDB', opacity: activeOpacity };
+      return { color: CONDITION_THIRD_COLORS.noData, opacity: activeOpacity };
     }
+    const spec =
+      state.quantileCache[`${activeCobensKey}:${cobensUnit}`] ??
+      state.getCobensQuantileSpec(activeCobensKey, cobensUnit);
     const val = state.getAreaCobensDisplayValue(areaIdx, activeCobensKey);
-    const colMeta = meta.columns.find((c) => c.key === activeCobensKey);
-    if (!colMeta || !Number.isFinite(val)) {
-      return { color: '#D5DCDB', opacity: activeOpacity };
-    }
-    if (Math.abs(val) < 1e-7) {
+    if (!spec || !Number.isFinite(val) || spec.mode === 'near_zero') {
       return { color: '#ECEFEE', opacity: activeOpacity };
     }
-    const clip = cobensUnit === 'per_person' ? colMeta.displayClipPerPersonGbp : colMeta.displayClipPerArea;
-    const norm = Math.sqrt(Math.min(1, Math.abs(val) / Math.max(clip, 1e-6)));
-    if (val > 0) {
-      return { color: rampTwoStop(BENEFIT_LOW, BENEFIT_MID, BENEFIT_HIGH, norm), opacity: activeOpacity };
+    if (Math.abs(val) <= 1e-6) {
+      return { color: '#ECEFEE', opacity: activeOpacity };
     }
-    return { color: rampTwoStop(COST_LOW, COST_MID, COST_HIGH, norm), opacity: activeOpacity };
+
+    const palette = spec.mode === 'gains' ? GAIN_CLASS_COLORS : COST_CLASS_COLORS;
+    const isSameSign = spec.mode === 'gains' ? val > 0 : val < 0;
+    if (!isSameSign) {
+      return {
+        color: spec.mode === 'gains' ? COST_CLASS_COLORS[4] : GAIN_CLASS_COLORS[4],
+        opacity: activeOpacity,
+      };
+    }
+
+    const mag = Math.abs(val);
+    const [, b1, b2, b3, b4] = spec.breaks;
+    const clsIdx = mag < b1 ? 0 : mag < b2 ? 1 : mag < b3 ? 2 : mag < b4 ? 3 : 4;
+    return { color: palette[clsIdx], opacity: activeOpacity };
   },
 
   searchPlaces: (rawQuery, limit = 10) => {

@@ -256,6 +256,18 @@ export function getConditionValueAt(
   }
 }
 
+export type ConditionThirdLabel = 'Lowest third' | 'Middle third' | 'Highest third';
+
+export function describeConditionThird(
+  value: number,
+  p33: number,
+  topThirdCutoff: number
+): ConditionThirdLabel {
+  if (!Number.isFinite(value) || value < p33) return 'Lowest third';
+  if (value >= topThirdCutoff) return 'Highest third';
+  return 'Middle third';
+}
+
 export function describeVsMedianPlain(
   value: number,
   median: number,

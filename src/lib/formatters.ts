@@ -2,27 +2,53 @@ import { COLUMN_LABELS, type ValueColumnKey } from './areasCodec';
 import type { ConditionColumnKey } from './conditionsCodec';
 import type { CobensUnit } from './atlasV2Store';
 
-export function formatGbpPerPerson(val: number): string {
+export function formatGbpPerPerson(val: number, includePlus = true): string {
   if (!Number.isFinite(val)) return 'No data';
   if (Math.abs(val) < 0.5) return '£0';
-  const sign = val < 0 ? '-' : '+';
+  const sign = val < 0 ? '-' : includePlus ? '+' : '';
   const abs = Math.round(Math.abs(val));
   return `${sign}£${abs.toLocaleString('en-GB')}`;
 }
 
-export function formatMillionsPerArea(val: number): string {
-  if (!Number.isFinite(val)) return 'No data';
-  if (Math.abs(val) < 0.0005) return '£0';
-  const sign = val < 0 ? '-' : '+';
-  const abs = Math.abs(val);
-  if (abs >= 10) return `${sign}£${abs.toFixed(1)}m`;
-  if (abs >= 0.1) return `${sign}£${abs.toFixed(2)}m`;
+export function formatTotalBillionsOrMillions(valMillions: number, includePlus = true): string {
+  if (!Number.isFinite(valMillions)) return 'No data';
+  if (Math.abs(valMillions) < 0.0005) return '£0';
+  const sign = valMillions < 0 ? '-' : includePlus ? '+' : '';
+  const abs = Math.abs(valMillions);
+  if (abs >= 10_000) {
+    return `${sign}£${Math.round(abs / 1_000).toLocaleString('en-GB')}bn`;
+  }
+  if (abs >= 1_000) {
+    return `${sign}£${(abs / 1_000).toFixed(1)}bn`;
+  }
+  if (abs >= 10) {
+    return `${sign}£${Math.round(abs).toLocaleString('en-GB')}m`;
+  }
+  if (abs >= 1) {
+    return `${sign}£${abs.toFixed(1)}m`;
+  }
   return `${sign}£${Math.round(abs * 1_000_000).toLocaleString('en-GB')}`;
 }
 
-export function formatCobensValue(val: number, unit: CobensUnit): string {
+export function formatMillionsPerArea(val: number, includePlus = true): string {
+  return formatTotalBillionsOrMillions(val, includePlus);
+}
+
+export function formatCobensValue(val: number, unit: CobensUnit, includePlus = true): string {
   if (!Number.isFinite(val)) return 'No data';
-  return unit === 'per_person' ? `${formatGbpPerPerson(val)} / person` : formatMillionsPerArea(val);
+  return unit === 'per_person'
+    ? `${formatGbpPerPerson(val, includePlus)} per person`
+    : formatTotalBillionsOrMillions(val, includePlus);
+}
+
+export function formatQuantileCut(val: number, unit: CobensUnit): string {
+  if (!Number.isFinite(val)) return '£0';
+  if (unit === 'per_area') {
+    return formatTotalBillionsOrMillions(val, false);
+  }
+  const abs = Math.abs(val);
+  const sign = val < 0 ? '-' : '';
+  return `${sign}£${Math.round(abs).toLocaleString('en-GB')}`;
 }
 
 export function formatConditionValue(val: number, key: ConditionColumnKey): string {

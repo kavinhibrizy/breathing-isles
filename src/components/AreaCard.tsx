@@ -4,8 +4,9 @@ import React, { useState } from 'react';
 import { VALUE_COLUMNS, type ValueColumnKey } from '../lib/areasCodec';
 import {
   ENGLAND_AREA_COUNT,
-  describeVsMedianPlain,
+  describeConditionThird,
   type ConditionColumnKey,
+  type ConditionThirdLabel,
 } from '../lib/conditionsCodec';
 import { useAtlasV2Store } from '../lib/atlasV2Store';
 import {
@@ -53,11 +54,12 @@ export default function AreaCard() {
     key: Exclude<ConditionColumnKey, 'income_score'>;
     label: string;
     value: number;
+    p33: number;
     median: number;
     topThird: number;
     min: number;
     max: number;
-    verdict: ReturnType<typeof describeVsMedianPlain>;
+    verdict: ConditionThirdLabel;
     definition: string;
     caveat: string;
     noteTag?: string;
@@ -92,11 +94,12 @@ export default function AreaCard() {
         key: item.key,
         label: col.label,
         value: item.val,
+        p33: col.p33,
         median: col.median,
         topThird: col.topThirdCutoff,
         min: col.min,
         max: col.max,
-        verdict: describeVsMedianPlain(item.val, col.median, col.topThirdCutoff),
+        verdict: describeConditionThird(item.val, col.p33, col.topThirdCutoff),
         definition: col.plainDefinition,
         caveat: col.caveat,
         noteTag: item.noteTag,
@@ -258,7 +261,8 @@ export default function AreaCard() {
               const valPct = Math.max(3, Math.min(97, ((row.value - row.min) / span) * 100));
               const medPct = Math.max(3, Math.min(97, ((row.median - row.min) / span) * 100));
               const topThirdPct = Math.max(3, Math.min(97, ((row.topThird - row.min) / span) * 100));
-              const isHighThird = row.verdict === 'In the highest third';
+              const isHighThird = row.verdict === 'Highest third';
+              const isMidThird = row.verdict === 'Middle third';
               const isMapped = layerDomain === 'condition' && activeConditionKey === row.key;
 
               return (
@@ -314,7 +318,9 @@ export default function AreaCard() {
                       className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
                         isHighThird
                           ? 'bg-pressure-soft text-pressure'
-                          : 'bg-ground text-muted'
+                          : isMidThird
+                            ? 'bg-[#FBF3E4] text-[#8A5410]'
+                            : 'bg-ground text-muted'
                       }`}
                     >
                       {row.verdict}
@@ -345,22 +351,22 @@ export default function AreaCard() {
       <section aria-labelledby="area-cobens-heading" className="space-y-3 border-t border-line pt-4">
         <div className="flex items-baseline justify-between gap-2">
           <h3 id="area-cobens-heading" className="text-xs font-semibold uppercase tracking-wide text-muted">
-            Modelled 2025–2050 impacts
+            Modelled 2025–2050 impacts (£ per person)
           </h3>
           <span className="text-[11px] text-muted">Not current conditions</span>
         </div>
 
         <div className="rounded border border-line bg-ground p-3">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-xs font-medium text-muted">Net total per person</span>
+            <span className="text-xs font-medium text-muted">Net total</span>
             <span className="tabular-nums text-base font-semibold text-ink">
-              {hasCobensData ? `${formatGbpPerPerson(netPerPersonTrue)} / pp` : 'No data'}
+              {hasCobensData ? `${formatGbpPerPerson(netPerPersonTrue)} per person` : 'No data'}
             </span>
           </div>
           {hasCobensData ? (
             <div className="mt-1 flex items-baseline justify-between text-[11px] text-muted tabular-nums">
               <span>Area total (2025–2050): {formatMillionsPerArea(areaTotalMillions)}</span>
-              <span>UK typical ~£{engMedianSumPp.toLocaleString('en-GB')}/pp</span>
+              <span>UK typical ~£{engMedianSumPp.toLocaleString('en-GB')} per person</span>
             </div>
           ) : (
             <p className="mt-1 text-[11px] text-muted">

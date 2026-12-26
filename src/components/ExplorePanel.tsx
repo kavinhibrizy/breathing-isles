@@ -9,7 +9,8 @@ import {
 } from '../lib/atlasV2Store';
 import {
   formatConditionThreshold,
-  formatMillionsPerArea,
+  formatGbpPerPerson,
+  formatTotalBillionsOrMillions,
 } from '../lib/formatters';
 
 const INCOME_FILTER_OPTIONS: Array<{ id: IncomeFilter; label: string }> = [
@@ -97,7 +98,7 @@ export default function ExplorePanel() {
             type="button"
             onClick={() => setLayerDomain('cobens')}
             aria-pressed={layerDomain === 'cobens'}
-            className={`rounded px-2.5 py-2 text-center font-medium transition-colors ${
+            className={`rounded px-2.5 py-2 text-center font-medium ${
               layerDomain === 'cobens'
                 ? 'bg-panel text-ink shadow-sm ring-1 ring-line'
                 : 'text-muted hover:text-ink'
@@ -109,7 +110,7 @@ export default function ExplorePanel() {
             type="button"
             onClick={() => setLayerDomain('condition')}
             aria-pressed={layerDomain === 'condition'}
-            className={`rounded px-2.5 py-2 text-center font-medium transition-colors ${
+            className={`rounded px-2.5 py-2 text-center font-medium ${
               layerDomain === 'condition'
                 ? 'bg-panel text-ink shadow-sm ring-1 ring-line'
                 : 'text-muted hover:text-ink'
@@ -169,7 +170,7 @@ export default function ExplorePanel() {
                       type="button"
                       onClick={() => setActiveCobensKey(key)}
                       aria-pressed={active}
-                      className={`rounded border px-2.5 py-1 text-xs transition-colors ${
+                      className={`rounded border px-2.5 py-1 text-xs ${
                         active
                           ? 'border-action bg-action text-white font-medium'
                           : 'border-line bg-panel text-ink hover:border-muted hover:bg-ground'
@@ -180,6 +181,12 @@ export default function ExplorePanel() {
                   );
                 })}
               </div>
+              {grp.group === 'Home' && (
+                <p className="text-[11px] text-muted">
+                  Excess heat is left off the map buttons: modelled heat gains stay near £0 per person
+                  everywhere, and no open England-wide small-area heat dataset exists.
+                </p>
+              )}
             </div>
           ))}
         </div>
@@ -204,7 +211,7 @@ export default function ExplorePanel() {
                       type="button"
                       onClick={() => setActiveConditionKey(key)}
                       aria-pressed={active}
-                      className={`rounded border px-2.5 py-1 text-xs transition-colors ${
+                      className={`rounded border px-2.5 py-1 text-xs ${
                         active
                           ? 'border-pressure bg-pressure text-white font-medium'
                           : 'border-line bg-panel text-ink hover:border-muted hover:bg-ground'
@@ -243,7 +250,7 @@ export default function ExplorePanel() {
                 type="button"
                 onClick={() => setIncomeFilter(opt.id)}
                 aria-pressed={active}
-                className={`rounded border px-2 py-1 text-xs transition-colors ${
+                className={`rounded border px-2 py-1 text-xs ${
                   active
                     ? 'border-ink bg-ink text-white font-medium'
                     : 'border-line bg-panel text-muted hover:border-ink/40 hover:text-ink'
@@ -282,15 +289,15 @@ export default function ExplorePanel() {
               <div>
                 <dt className="text-[11px] text-muted">UK total (2025–2050)</dt>
                 <dd className="font-semibold text-ink">
-                  {formatMillionsPerArea(activeCobensMeta.total)}
+                  {formatTotalBillionsOrMillions(activeCobensMeta.total, false)}
                 </dd>
               </div>
               <div>
                 <dt className="text-[11px] text-muted">Typical area</dt>
                 <dd className="font-semibold text-ink">
                   {cobensUnit === 'per_person'
-                    ? `£${Math.round(activeCobensMeta.perPersonMedian * 1_000_000).toLocaleString('en-GB')} / pp`
-                    : formatMillionsPerArea(activeCobensMeta.median)}
+                    ? `${formatGbpPerPerson(activeCobensMeta.perPersonMedian * 1_000_000, false)} per person`
+                    : formatTotalBillionsOrMillions(activeCobensMeta.median, false)}
                 </dd>
               </div>
             </dl>
@@ -333,17 +340,24 @@ export default function ExplorePanel() {
                 {showCaveat ? 'Hide detail' : 'Define term'}
               </button>
             </div>
-            <dl className="mt-2.5 grid grid-cols-2 gap-2 border-t border-line pt-2.5 tabular-nums">
+            <dl className="mt-2.5 grid grid-cols-3 gap-2 border-t border-line pt-2.5 tabular-nums">
               <div>
-                <dt className="text-[11px] text-muted">Typical English place</dt>
+                <dt className="text-[11px] text-muted">Lowest third</dt>
                 <dd className="font-semibold text-ink">
-                  {formatConditionThreshold(activeCondMeta.median, activeCondMeta.key)}
+                  Under {formatConditionThreshold(activeCondMeta.p33, activeCondMeta.key)}
                 </dd>
               </div>
               <div>
-                <dt className="text-[11px] text-muted">Highest third starts at</dt>
-                <dd className="font-semibold text-pressure">
+                <dt className="text-[11px] text-muted">Middle third</dt>
+                <dd className="font-semibold text-ink">
+                  {formatConditionThreshold(activeCondMeta.p33, activeCondMeta.key)}–
                   {formatConditionThreshold(activeCondMeta.topThirdCutoff, activeCondMeta.key)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-muted">Highest third</dt>
+                <dd className="font-semibold text-pressure">
+                  {formatConditionThreshold(activeCondMeta.topThirdCutoff, activeCondMeta.key)}+
                 </dd>
               </div>
             </dl>
