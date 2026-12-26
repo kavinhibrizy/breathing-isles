@@ -91,7 +91,7 @@ describe('England v2 condition datasets integrity', () => {
         actFirst++;
       }
     }
-    expect(Math.abs(actFirst - cold.counts.actFirst)).toBeLessThanOrEqual(5);
+    expect(actFirst).toBe(cold.counts.actFirst);
   });
 
   it('stays lightweight in gzipped download size alongside 296 English LAs', () => {

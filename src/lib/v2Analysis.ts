@@ -68,15 +68,17 @@ export const COMBINE_PRESETS: CombinePresetSpec[] = [
   },
   {
     id: 'cold_gains',
-    label: 'Cold homes with most to gain',
-    description: 'Current Cold homes (fuel poverty) paired with 2025–2050 Excess cold savings.',
+    label: 'Fuel poverty & excess cold benefit',
+    description:
+      'Current fuel poverty paired with 2025–2050 Excess cold benefit alone. Priority "Cold homes" adds Dampness too.',
     layerA: { kind: 'condition', key: 'fuel_poverty' },
     layerB: { kind: 'cobens', key: 'excess_cold' },
   },
   {
     id: 'dirty_air_gains',
-    label: 'Dirty air with most to gain',
-    description: 'Current Fine particles (PM2.5) paired with 2025–2050 Air quality gains.',
+    label: 'Dirty air (PM2.5) & air benefit',
+    description:
+      'Current Fine particles (PM2.5) paired with 2025–2050 Air quality benefit — matches Priority Air (PM2.5).',
     layerA: { kind: 'condition', key: 'pm25' },
     layerB: { kind: 'cobens', key: 'air_quality' },
   },
@@ -206,10 +208,53 @@ export interface PriorityEvaluationResult {
   totalEnglandResidents: number;
 }
 
-function sortedQuantile(sorted: number[], p: number): number {
+export function sortedQuantile(sorted: number[], p: number): number {
   if (sorted.length === 0) return 0;
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));
   return sorted[idx];
+}
+
+export function computeThirdBreaks(
+  values: Float64Array,
+  hasData?: Uint8Array,
+  limit = values.length
+): [number, number, number, number] {
+  const sorted: number[] = [];
+  for (let i = 0; i < limit; i++) {
+    if (hasData && hasData[i] !== 1) continue;
+    const v = values[i];
+    if (Number.isFinite(v)) sorted.push(v);
+  }
+  sorted.sort((a, b) => a - b);
+  return [
+    sorted[0] ?? 0,
+    sortedQuantile(sorted, 1 / 3),
+    sortedQuantile(sorted, 2 / 3),
+    sorted[sorted.length - 1] ?? 0,
+  ];
+}
+
+export function computeConditionStats(values: Float64Array): {
+  min: number;
+  p33: number;
+  median: number;
+  topThirdCutoff: number;
+  p90: number;
+  p98: number;
+  max: number;
+} {
+  const sorted = Array.from(values)
+    .filter((v) => Number.isFinite(v))
+    .sort((a, b) => a - b);
+  return {
+    min: sorted[0] ?? 0,
+    p33: sortedQuantile(sorted, 1 / 3),
+    median: sortedQuantile(sorted, 0.5),
+    topThirdCutoff: sortedQuantile(sorted, 2 / 3),
+    p90: sortedQuantile(sorted, 0.9),
+    p98: sortedQuantile(sorted, 0.98),
+    max: sorted[sorted.length - 1] ?? 0,
+  };
 }
 
 export function buildQuantileSpecFromValues(
@@ -374,19 +419,7 @@ export function evaluateCombineLayers(
       const col = condMeta.columns.find((c) => c.key === ref.key);
       if (col) return [col.min, col.p33, col.topThirdCutoff, col.max];
     }
-    const sorted: number[] = [];
-    for (let i = 0; i < limit; i++) {
-      if (decodedAreas.hasData[i] !== 1) continue;
-      const v = vals[i];
-      if (Number.isFinite(v)) sorted.push(v);
-    }
-    sorted.sort((a, b) => a - b);
-    return [
-      sorted[0] ?? 0,
-      sortedQuantile(sorted, 1 / 3),
-      sortedQuantile(sorted, 2 / 3),
-      sorted[sorted.length - 1] ?? 0,
-    ];
+    return computeThirdBreaks(vals, decodedAreas.hasData, limit);
   };
 
   const breaksA = getThirdBreaks(layerA, valuesA);

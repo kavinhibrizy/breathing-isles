@@ -70,9 +70,15 @@ describe('Step 3 pipeline reconciliation: Combine, Priority Finder & Actions', (
       expect(sumAreas).toBe(ENGLAND_AREA_COUNT);
       expect(sumRes).toBe(expectedEngPop);
 
-      // Quantisation boundary between raw float64 build and bin Int16 decode stays <= 5 LSOAs
+      // Exact equality: pipeline build and runtime both evaluate on decoded binary values
       const act = res.groups.find((g) => g.id === 'act_first')!;
-      expect(Math.abs(act.areas - issue.counts.actFirst)).toBeLessThanOrEqual(5);
+      const needs = res.groups.find((g) => g.id === 'needs_other')!;
+      const opp = res.groups.find((g) => g.id === 'opportunity')!;
+      const mon = res.groups.find((g) => g.id === 'monitor')!;
+      expect(act.areas).toBe(issue.counts.actFirst);
+      expect(needs.areas).toBe(issue.counts.needsOtherMeasures);
+      expect(opp.areas).toBe(issue.counts.opportunity);
+      expect(mon.areas).toBe(issue.counts.monitor);
       expect(act.residents).toBeGreaterThan(1_000_000);
     }
   });
@@ -166,6 +172,65 @@ describe('Step 3 pipeline reconciliation: Combine, Priority Finder & Actions', (
     );
     if (pn.mode === 'bivariate') {
       expect(pn.cellAreas[8]).toBe(expectedBothHigh); // (col 2, row 2) = index 8
+    }
+
+    // 5. Reconcile Combine vs Priority exact identity where questions match, and distinct names where they differ
+    const dirtyAir = evaluateCombineLayers(
+      COMBINE_PRESETS.find((p) => p.id === 'dirty_air_gains')!.layerA,
+      COMBINE_PRESETS.find((p) => p.id === 'dirty_air_gains')!.layerB,
+      'bivariate',
+      'per_person',
+      decodedAreas,
+      meta,
+      decodedCond,
+      condMeta,
+      cache
+    );
+    const pm25Issue = condMeta.priorityIssues.find((p) => p.id === 'air_pm25')!;
+    const pm25Priority = evaluatePriorityFinder(
+      'air_pm25',
+      pm25Issue.pressureTopThird,
+      pm25Issue.gainTopThirdGbp,
+      decodedAreas,
+      meta,
+      decodedCond,
+      cache
+    );
+    expect(dirtyAir.mode).toBe('bivariate');
+    if (dirtyAir.mode === 'bivariate') {
+      expect(dirtyAir.breaksA[2]).toBe(pm25Issue.pressureTopThird);
+      expect(dirtyAir.breaksB[2]).toBe(pm25Issue.gainTopThirdGbp);
+      expect(dirtyAir.cellAreas[8]).toBe(pm25Priority.groups[0].areas);
+      expect(dirtyAir.cellAreas[8]).toBe(pm25Issue.counts.actFirst);
+    }
+
+    // Cold homes preset (excess_cold only) asks a narrower question than Priority Cold homes (excess_cold + dampness)
+    const coldOnlyPreset = COMBINE_PRESETS.find((p) => p.id === 'cold_gains')!;
+    expect(coldOnlyPreset.label).not.toMatch(/cold homes/i);
+    const coldOnlyBiv = evaluateCombineLayers(
+      coldOnlyPreset.layerA,
+      coldOnlyPreset.layerB,
+      'bivariate',
+      'per_person',
+      decodedAreas,
+      meta,
+      decodedCond,
+      condMeta,
+      cache
+    );
+    const coldPrioritySpec = condMeta.priorityIssues.find((p) => p.id === 'cold_homes')!;
+    const coldPriority = evaluatePriorityFinder(
+      'cold_homes',
+      coldPrioritySpec.pressureTopThird,
+      coldPrioritySpec.gainTopThirdGbp,
+      decodedAreas,
+      meta,
+      decodedCond,
+      cache
+    );
+    expect(coldOnlyBiv.mode).toBe('bivariate');
+    if (coldOnlyBiv.mode === 'bivariate') {
+      expect(coldOnlyBiv.cellAreas[8]).not.toBe(coldPriority.groups[0].areas);
     }
   });
 

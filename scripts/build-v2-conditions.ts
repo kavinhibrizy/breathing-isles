@@ -9,10 +9,12 @@ import {
   decodeAreasBinary,
   decodeColumnValues,
   type AreasMeta,
+  type ValueColumnKey,
 } from '../src/lib/areasCodec';
 import {
   ENGLAND_AREA_COUNT,
   computeConditionsLayout,
+  decodeConditionsBinary,
   encodeConditionsBinary,
   quantiseUint16,
   type ConditionColumnMeta,
@@ -20,6 +22,12 @@ import {
   type EnglandLAConditionSummary,
   type PriorityIssueSpec,
 } from '../src/lib/conditionsCodec';
+import {
+  computeConditionStats,
+  computeThirdBreaks,
+  evaluatePriorityFinder,
+  sortedQuantile,
+} from '../src/lib/v2Analysis';
 
 const RAW_DIR = path.resolve('data-raw');
 const SOURCES_DIR = path.join(RAW_DIR, 'sources');
@@ -41,16 +49,6 @@ async function fetchCachedFile(filename: string, url: string): Promise<string> {
   const buf = Buffer.from(await res.arrayBuffer());
   fs.writeFileSync(target, buf);
   return target;
-}
-
-function sortedQuantile(sorted: number[], q: number): number {
-  const pos = (sorted.length - 1) * q;
-  const base = Math.floor(pos);
-  const rest = pos - base;
-  if (sorted[base + 1] !== undefined) {
-    return sorted[base] + rest * (sorted[base + 1] - sorted[base]);
-  }
-  return sorted[base];
 }
 
 function parsePcmGrid(csvPath: string): Map<string, number> {
@@ -253,24 +251,63 @@ async function main() {
     }
   }
 
-  const summarise = (arr: Float64Array) => {
-    const s = Array.from(arr).sort((a, b) => a - b);
-    return {
-      min: Number(s[0].toFixed(3)),
-      p33: Number(sortedQuantile(s, 1 / 3).toFixed(3)),
-      median: Number(sortedQuantile(s, 0.5).toFixed(3)),
-      topThirdCutoff: Number(sortedQuantile(s, 2 / 3).toFixed(3)),
-      p90: Number(sortedQuantile(s, 0.9).toFixed(3)),
-      p98: Number(sortedQuantile(s, 0.98).toFixed(3)),
-      max: Number(s[s.length - 1].toFixed(3)),
-    };
-  };
+  // Encode binary FIRST so every quantile, threshold, count and Combine/Priority comparison
+  // runs on the exact decoded Uint16 values shipped to the browser.
+  const layout = computeConditionsLayout(ENGLAND_AREA_COUNT);
+  const binOut = encodeConditionsBinary(
+    {
+      englandCount: ENGLAND_AREA_COUNT,
+      pm25Q,
+      no2Q,
+      noise55Q,
+      fuelPovertyQ,
+      incomeScoreQ,
+      incomeRank,
+      incomeDecile,
+    },
+    layout
+  );
 
-  const pmStats = summarise(pm25Raw);
-  const no2Stats = summarise(no2Raw);
-  const noiseStats = summarise(noiseRaw);
-  const fpStats = summarise(fpRaw);
-  const incStats = summarise(incRaw);
+  const scaffoldCols: ConditionColumnMeta[] = (
+    [
+      ['pm25', scales.pm25],
+      ['no2', scales.no2],
+      ['noise_55db', scales.noise_55db],
+      ['fuel_poverty', scales.fuel_poverty],
+      ['income_score', scales.income_score],
+    ] as const
+  ).map(([key, scale]) => ({
+    key,
+    label: '',
+    shortLabel: '',
+    unit: '',
+    scale,
+    min: 0,
+    p33: 0,
+    median: 0,
+    topThirdCutoff: 0,
+    p90: 0,
+    p98: 0,
+    max: 0,
+    sourceName: '',
+    sourceYear: '',
+    sourceUrl: '',
+    licence: '',
+    plainDefinition: '',
+    caveat: '',
+  }));
+
+  const decodedCond = decodeConditionsBinary(new Uint8Array(binOut).buffer, {
+    englandCount: ENGLAND_AREA_COUNT,
+    layout,
+    columns: scaffoldCols,
+  });
+
+  const pmStats = computeConditionStats(decodedCond.pm25);
+  const no2Stats = computeConditionStats(decodedCond.no2);
+  const noiseStats = computeConditionStats(decodedCond.noise55Pct);
+  const fpStats = computeConditionStats(decodedCond.fuelPoverty);
+  const incStats = computeConditionStats(decodedCond.incomeScore);
 
   const columns: ConditionColumnMeta[] = [
     {
@@ -355,13 +392,18 @@ async function main() {
     },
   ];
 
-  // 7. Decode CO-BENS values per person across England (0..33,754) to compute top-third cut-offs & Story figures
-  const getCobPerPerson = (key: (typeof VALUE_COLUMNS)[number]): Float64Array => {
+  // 7. Decode CO-BENS values per person across England (0..33,754) and run shared v2Analysis calculations
+  const cobensCache: Partial<Record<ValueColumnKey, Float64Array>> = {};
+  const getCobPerPerson = (key: ValueColumnKey): Float64Array => {
     const colIdx = VALUE_COLUMNS.indexOf(key);
     const millions = decodeColumnValues(decoded, meta, colIdx);
+    cobensCache[key] = millions;
     const out = new Float64Array(ENGLAND_AREA_COUNT);
     for (let i = 0; i < ENGLAND_AREA_COUNT; i++) {
-      out[i] = decoded.population[i] > 0 ? (millions[i] * 1_000_000) / decoded.population[i] : 0;
+      out[i] =
+        decoded.hasData[i] === 1 && decoded.population[i] > 0
+          ? (millions[i] * 1_000_000) / decoded.population[i]
+          : Number.NaN;
     }
     return out;
   };
@@ -377,40 +419,61 @@ async function main() {
     coldDampGbp[i] = ecGbp[i] + dampGbp[i];
   }
 
-  const gainCut = (arr: Float64Array): number => {
-    const s = Array.from(arr).sort((a, b) => a - b);
-    return Number(sortedQuantile(s, 2 / 3).toFixed(2));
-  };
+  const aqGainTopThird = computeThirdBreaks(aqGbp, decoded.hasData, ENGLAND_AREA_COUNT)[2];
+  const nzGainTopThird = computeThirdBreaks(nzGbp, decoded.hasData, ENGLAND_AREA_COUNT)[2];
+  const coldDampTopThird = computeThirdBreaks(coldDampGbp, decoded.hasData, ENGLAND_AREA_COUNT)[2];
 
-  const aqGainTopThird = gainCut(aqGbp);
-  const nzGainTopThird = gainCut(nzGbp);
-  const coldDampTopThird = gainCut(coldDampGbp);
+  const toPriorityCounts = (res: ReturnType<typeof evaluatePriorityFinder>) => ({
+    actFirst: res.groups[0].areas,
+    needsOtherMeasures: res.groups[1].areas,
+    opportunity: res.groups[2].areas,
+    monitor: res.groups[3].areas,
+  });
 
-  const countQuadrants = (
-    pressureArr: Float64Array,
-    pCut: number,
-    gainArr: Float64Array,
-    gCut: number
-  ) => {
-    let actFirst = 0;
-    let needsOtherMeasures = 0;
-    let opportunity = 0;
-    let monitor = 0;
-    for (let i = 0; i < ENGLAND_AREA_COUNT; i++) {
-      const hp = pressureArr[i] >= pCut;
-      const hg = gainArr[i] >= gCut;
-      if (hp && hg) actFirst++;
-      else if (hp && !hg) needsOtherMeasures++;
-      else if (!hp && hg) opportunity++;
-      else monitor++;
-    }
-    return { actFirst, needsOtherMeasures, opportunity, monitor };
-  };
-
-  const airPm25Counts = countQuadrants(pm25Raw, pmStats.topThirdCutoff, aqGbp, aqGainTopThird);
-  const airNo2Counts = countQuadrants(no2Raw, no2Stats.topThirdCutoff, aqGbp, aqGainTopThird);
-  const noiseCounts = countQuadrants(noiseRaw, noiseStats.topThirdCutoff, nzGbp, nzGainTopThird);
-  const coldCounts = countQuadrants(fpRaw, fpStats.topThirdCutoff, coldDampGbp, coldDampTopThird);
+  const airPm25Counts = toPriorityCounts(
+    evaluatePriorityFinder(
+      'air_pm25',
+      pmStats.topThirdCutoff,
+      aqGainTopThird,
+      decoded,
+      meta,
+      decodedCond,
+      cobensCache
+    )
+  );
+  const airNo2Counts = toPriorityCounts(
+    evaluatePriorityFinder(
+      'air_no2',
+      no2Stats.topThirdCutoff,
+      aqGainTopThird,
+      decoded,
+      meta,
+      decodedCond,
+      cobensCache
+    )
+  );
+  const noiseCounts = toPriorityCounts(
+    evaluatePriorityFinder(
+      'noise',
+      noiseStats.topThirdCutoff,
+      nzGainTopThird,
+      decoded,
+      meta,
+      decodedCond,
+      cobensCache
+    )
+  );
+  const coldCounts = toPriorityCounts(
+    evaluatePriorityFinder(
+      'cold_homes',
+      fpStats.topThirdCutoff,
+      coldDampTopThird,
+      decoded,
+      meta,
+      decodedCond,
+      cobensCache
+    )
+  );
 
   const priorityIssues: PriorityIssueSpec[] = [
     {
@@ -495,9 +558,11 @@ async function main() {
     if (sumGbp[i] < sumGbp[worstIdx]) worstIdx = i;
     if (sumGbp[i] > sumGbp[bestIdx]) bestIdx = i;
 
-    const highAir = pm25Raw[i] >= pmStats.topThirdCutoff || no2Raw[i] >= no2Stats.topThirdCutoff;
-    const highNoise = noiseRaw[i] >= noiseStats.topThirdCutoff;
-    const highCold = fpRaw[i] >= fpStats.topThirdCutoff;
+    const highAir =
+      decodedCond.pm25[i] >= pmStats.topThirdCutoff ||
+      decodedCond.no2[i] >= no2Stats.topThirdCutoff;
+    const highNoise = decodedCond.noise55Pct[i] >= noiseStats.topThirdCutoff;
+    const highCold = decodedCond.fuelPoverty[i] >= fpStats.topThirdCutoff;
     const hits = (highAir ? 1 : 0) + (highNoise ? 1 : 0) + (highCold ? 1 : 0);
     if (hits >= 2) overlapAnyTwoTopThird++;
     if (hits === 3) overlapAllThree++;
@@ -585,21 +650,6 @@ async function main() {
     actFirstNoiseCount: noiseCounts.actFirst,
     actFirstColdCount: coldCounts.actFirst,
   };
-
-  const layout = computeConditionsLayout(ENGLAND_AREA_COUNT);
-  const binOut = encodeConditionsBinary(
-    {
-      englandCount: ENGLAND_AREA_COUNT,
-      pm25Q,
-      no2Q,
-      noise55Q,
-      fuelPovertyQ,
-      incomeScoreQ,
-      incomeRank,
-      incomeDecile,
-    },
-    layout
-  );
 
   const metaOut: ConditionsMeta = {
     version: 1,

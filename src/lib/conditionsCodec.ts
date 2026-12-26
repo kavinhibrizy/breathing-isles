@@ -200,7 +200,7 @@ export function encodeConditionsBinary(
 
 export function decodeConditionsBinary(
   buffer: ArrayBuffer,
-  meta: ConditionsMeta
+  meta: Pick<ConditionsMeta, 'englandCount' | 'layout' | 'columns'>
 ): DecodedConditions {
   const view = new DataView(buffer);
   const magic = view.getUint32(0, true);
