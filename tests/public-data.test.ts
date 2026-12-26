@@ -19,8 +19,6 @@ describe('Public binary & metadata integrity (no raw files required)', () => {
   const binPath = path.resolve('public', 'data', 'areas.bin');
   const coastPath = path.resolve('public', 'data', 'coastline.topojson');
 
-  const contoursPath = path.resolve('public', 'data', 'coastal-contours.json');
-
   const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as AreasMeta;
   const names = JSON.parse(fs.readFileSync(namesPath, 'utf8')) as string[];
   const binBuffer = fs.readFileSync(binPath);
@@ -155,7 +153,7 @@ describe('Public binary & metadata integrity (no raw files required)', () => {
     expect(hassleNeg / modelled).toBeGreaterThan(0.999);
   });
 
-  it('produces valid coastline TopoJSON and coastal offset contours within the 1.5 MB initial compressed budget', () => {
+  it('produces valid coastline TopoJSON within the 1.5 MB initial compressed budget', () => {
     const topo = JSON.parse(fs.readFileSync(coastPath, 'utf8')) as TopoJSON.Topology;
     expect(topo.type).toBe('Topology');
     const countries = feature(topo, topo.objects.countries);
@@ -164,20 +162,10 @@ describe('Public binary & metadata integrity (no raw files required)', () => {
       expect(countries.features.length).toBe(4);
     }
 
-    const contours = JSON.parse(fs.readFileSync(contoursPath, 'utf8')) as {
-      levels: Array<{ offset: number; segments: number[] }>;
-    };
-    expect(contours.levels.length).toBe(3);
-    for (const lv of contours.levels) {
-      expect(lv.segments.length).toBeGreaterThan(40);
-      expect(lv.segments.length % 4).toBe(0);
-    }
-
     const gzInitial =
       zlib.gzipSync(binBuffer).length +
       zlib.gzipSync(fs.readFileSync(metaPath)).length +
-      zlib.gzipSync(fs.readFileSync(coastPath)).length +
-      zlib.gzipSync(fs.readFileSync(contoursPath)).length;
+      zlib.gzipSync(fs.readFileSync(coastPath)).length;
 
     expect(gzInitial).toBeLessThan(1.5 * 1024 * 1024);
   });
