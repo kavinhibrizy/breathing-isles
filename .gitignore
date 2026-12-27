@@ -39,3 +39,4 @@ next-env.d.ts
 *_ORIGINAL_*
 public/data/uk_areas.geojson
 /data-raw/
+.env*
