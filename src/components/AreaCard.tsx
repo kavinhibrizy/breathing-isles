@@ -552,14 +552,18 @@ export default function AreaCard() {
                   <span className="font-semibold text-ink">Trade-off:</span> {rule.tradeOff}
                 </p>
                 <div className="pt-0.5 text-[11px]">
-                  <a
-                    href={rule.sourceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-medium text-action underline underline-offset-2 hover:text-ink"
-                  >
-                    {rule.sourceTitle}
-                  </a>
+                  {rule.sourceUrl.startsWith('https://') ? (
+                    <a
+                      href={rule.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-medium text-action underline underline-offset-2 hover:text-ink"
+                    >
+                      {rule.sourceTitle}
+                    </a>
+                  ) : (
+                    <span className="font-medium text-muted">{rule.sourceTitle}</span>
+                  )}
                 </div>
               </article>
             ))}

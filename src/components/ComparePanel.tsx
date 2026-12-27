@@ -445,14 +445,18 @@ export default function ComparePanel() {
                     <p className="text-ink">{item.rule.action}</p>
                     <div className="text-[11px] text-muted">
                       <span className="font-semibold text-ink">Who can act:</span> {item.rule.whoCanAct} ·{' '}
-                      <a
-                        href={item.rule.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-medium text-action underline underline-offset-2"
-                      >
-                        {item.rule.sourceTitle}
-                      </a>
+                      {item.rule.sourceUrl.startsWith('https://') ? (
+                        <a
+                          href={item.rule.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-medium text-action underline underline-offset-2"
+                        >
+                          {item.rule.sourceTitle}
+                        </a>
+                      ) : (
+                        <span>{item.rule.sourceTitle}</span>
+                      )}
                     </div>
                   </article>
                 ))}
