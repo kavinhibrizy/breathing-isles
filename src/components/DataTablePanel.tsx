@@ -1,10 +1,84 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAtlasV2Store } from '../lib/atlasV2Store';
 import { VALUE_COLUMNS } from '../lib/areasCodec';
 import { ENGLAND_AREA_COUNT } from '../lib/conditionsCodec';
 import { formatCobensValue, formatConditionValue } from '../lib/formatters';
+
+function StaticUkPointsMap() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const meta = useAtlasV2Store((s) => s.meta);
+  const decodedAreas = useAtlasV2Store((s) => s.decodedAreas);
+  const getActiveAreaColorAndOpacity = useAtlasV2Store((s) => s.getActiveAreaColorAndOpacity);
+  const workspaceTab = useAtlasV2Store((s) => s.workspaceTab);
+  const layerDomain = useAtlasV2Store((s) => s.layerDomain);
+  const activeCobensKey = useAtlasV2Store((s) => s.activeCobensKey);
+  const cobensUnit = useAtlasV2Store((s) => s.cobensUnit);
+  const activeConditionKey = useAtlasV2Store((s) => s.activeConditionKey);
+  const combineResult = useAtlasV2Store((s) => s.combineResult);
+  const priorityResult = useAtlasV2Store((s) => s.priorityResult);
+  const priorityGroupFilter = useAtlasV2Store((s) => s.priorityGroupFilter);
+  const storyActive = useAtlasV2Store((s) => s.storyActive);
+  const storyStep = useAtlasV2Store((s) => s.storyStep);
+  const incomeFilter = useAtlasV2Store((s) => s.incomeFilter);
+  const bivariateCellFilter = useAtlasV2Store((s) => s.bivariateCellFilter);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !meta || !decodedAreas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = '#E4EFF3';
+    ctx.fillRect(0, 0, w, h);
+
+    const padX = 20;
+    const padY = 14;
+    const scale = Math.min(w - padX * 2, h - padY * 2) * 0.5;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+
+    for (let i = 0; i < meta.count; i++) {
+      const { color, opacity } = getActiveAreaColorAndOpacity(i);
+      const px = cx + decodedAreas.xNorm[i] * scale;
+      const py = cy + decodedAreas.zNorm[i] * scale;
+      ctx.globalAlpha = opacity;
+      ctx.fillStyle = color;
+      ctx.fillRect(px, py, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+  }, [
+    meta,
+    decodedAreas,
+    getActiveAreaColorAndOpacity,
+    workspaceTab,
+    layerDomain,
+    activeCobensKey,
+    cobensUnit,
+    activeConditionKey,
+    combineResult,
+    priorityResult,
+    priorityGroupFilter,
+    storyActive,
+    storyStep,
+    incomeFilter,
+    bivariateCellFilter,
+  ]);
+
+  return (
+    <div className="relative flex h-56 shrink-0 items-center justify-center border-b border-line bg-water sm:h-64">
+      <canvas
+        ref={canvasRef}
+        width={680}
+        height={480}
+        aria-label="2D static map of UK neighbourhoods coloured by the selected layer"
+        className="h-full w-auto max-w-full object-contain"
+      />
+    </div>
+  );
+}
 
 type TableScope = 'areas' | 'las';
 type SortCol = 'name' | 'sum' | 'pm25' | 'no2' | 'noise' | 'fuel' | 'pop';
@@ -16,9 +90,13 @@ const NATION_LABELS = ['All nations', 'England', 'Scotland', 'Wales', 'Northern 
 
 export default function DataTablePanel({
   isWebglFallback = false,
+  webglErrorDetail = null,
+  onRetryMap,
   onClose,
 }: {
   isWebglFallback?: boolean;
+  webglErrorDetail?: string | null;
+  onRetryMap?: () => void;
   onClose?: () => void;
 }) {
   const ready = useAtlasV2Store((s) => s.ready);
@@ -198,6 +276,7 @@ export default function DataTablePanel({
 
   return (
     <div className="flex h-full flex-col bg-panel text-ink">
+      {isWebglFallback && <StaticUkPointsMap />}
       {/* Header & Controls */}
       <div className="space-y-2.5 border-b border-line bg-ground px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -209,10 +288,19 @@ export default function DataTablePanel({
             </h2>
             <p className="text-xs text-muted">
               {isWebglFallback
-                ? 'Your browser does not support WebGL. Browse, sort and select any UK neighbourhood or local authority below.'
+                ? `This browser session could not open a WebGL2 map (${webglErrorDetail ?? 'graphics acceleration disabled or GPU busy'}). Browse, sort and select any UK neighbourhood or local authority below.`
                 : 'Use Tab and Enter to inspect any neighbourhood or focus a local authority.'}
             </p>
           </div>
+          {isWebglFallback && onRetryMap && (
+            <button
+              type="button"
+              onClick={onRetryMap}
+              className="rounded border border-action bg-panel px-3 py-1.5 text-xs font-medium text-action hover:bg-ground focus:outline-none focus:ring-2 focus:ring-action/40"
+            >
+              Retry map
+            </button>
+          )}
           {onClose && !isWebglFallback && (
             <button
               type="button"

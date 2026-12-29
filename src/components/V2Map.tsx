@@ -237,6 +237,7 @@ export default function V2Map() {
 
   const [mapReady, setMapReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
+  const [webglErrorDetail, setWebglErrorDetail] = useState<string | null>(null);
   const [hoverTip, setHoverTip] = useState<HoverTip | null>(null);
 
   const coastlineGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
@@ -378,10 +379,20 @@ export default function V2Map() {
       dragRotate: false,
       pitchWithRotate: false,
       attributionControl: { compact: true },
+      canvasContextAttributes: {
+        antialias: false,
+        powerPreference: 'default',
+        failIfMajorPerformanceCaveat: false,
+        contextType: 'webgl2',
+      },
     });
-    } catch {
+    } catch (err) {
       maplibregl.removeProtocol('pmtiles');
-      queueMicrotask(() => setWebglFailed(true));
+      const msg = err instanceof Error ? err.message : 'WebGL2 context could not be created.';
+      queueMicrotask(() => {
+        setWebglErrorDetail(msg);
+        setWebglFailed(true);
+      });
       return;
     }
 
@@ -719,7 +730,14 @@ export default function V2Map() {
 
       <div className="relative min-h-0 flex-1">
         {webglFailed ? (
-          <DataTablePanel isWebglFallback />
+          <DataTablePanel
+            isWebglFallback
+            webglErrorDetail={webglErrorDetail}
+            onRetryMap={() => {
+              setWebglErrorDetail(null);
+              setWebglFailed(false);
+            }}
+          />
         ) : (
           <>
             <div ref={containerRef} className="h-full w-full" aria-label="Interactive UK climate map" />

@@ -15,12 +15,15 @@ const LazyDiorama3D = dynamic(() => import('./StartDiorama3D'), {
 });
 
 class DioramaErrorBoundary extends Component<
-  { fallback: ReactNode; children: ReactNode },
+  { fallback: ReactNode; onCaughtError?: (msg: string) => void; children: ReactNode },
   { hasError: boolean }
 > {
   state = { hasError: false };
   static getDerivedStateFromError() {
     return { hasError: true };
+  }
+  componentDidCatch(error: Error) {
+    this.props.onCaughtError?.(error?.message || 'WebGL context failed');
   }
   render() {
     return this.state.hasError ? this.props.fallback : this.props.children;
@@ -38,6 +41,8 @@ export default function StartDioramaHost({
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [allow3D, setAllow3D] = useState(false);
   const [useStaticFallback, setUseStaticFallback] = useState(false);
+  const [fallbackReason, setFallbackReason] = useState<'reduced' | 'webgl' | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [isMobile, setIsMobile] = useState(false);
 
   // Lazy-load DEM assets + Three.js chunk strictly AFTER Start Screen text & buttons render
@@ -49,7 +54,10 @@ export default function StartDioramaHost({
     const timer = window.setTimeout(() => {
       if (cancelled) return;
       setIsMobile(mobile);
-      setUseStaticFallback(reducedMotion);
+      if (reducedMotion) {
+        setUseStaticFallback(true);
+        setFallbackReason('reduced');
+      }
 
       fetch('/data/dem-uk.json')
         .then(async (metaRes) => {
@@ -103,7 +111,14 @@ export default function StartDioramaHost({
         ) : useStaticFallback || !allow3D ? (
           <StartDioramaFallback dem={demData.dem} meta={demData.meta} />
         ) : (
-          <DioramaErrorBoundary fallback={<StartDioramaFallback dem={demData.dem} meta={demData.meta} />}>
+          <DioramaErrorBoundary
+            key={retryNonce}
+            onCaughtError={() => {
+              setFallbackReason('webgl');
+              setUseStaticFallback(true);
+            }}
+            fallback={<StartDioramaFallback dem={demData.dem} meta={demData.meta} />}
+          >
             <LazyDiorama3D
               dem={demData.dem}
               meta={demData.meta}
@@ -117,9 +132,29 @@ export default function StartDioramaHost({
 
       {/* Honest exaggeration note & Copernicus DEM GLO-30 credit */}
       <div className="pointer-events-none z-10 flex flex-wrap items-center justify-between gap-1 border-t border-[#14232B]/10 bg-[#EDF3F6] px-2.5 py-1.5 text-[10px] leading-snug text-ink/85 sm:absolute sm:bottom-3 sm:left-3 sm:right-3 sm:border-t-0 sm:bg-transparent sm:p-0 sm:text-[11px]">
-        <span className="sm:rounded sm:bg-white/90 sm:px-2 sm:py-1 sm:shadow-sm">
-          Elevation exaggerated {demData?.meta.verticalExaggeration ?? 7}× for clarity · Ireland in muted grey ·{' '}
-          {useStaticFallback ? 'Static view (reduced motion / no WebGL)' : 'Drag to tilt gently'}
+        <span className="pointer-events-auto inline-flex flex-wrap items-center gap-1.5 sm:rounded sm:bg-white/90 sm:px-2 sm:py-1 sm:shadow-sm">
+          <span>
+            Elevation exaggerated {demData?.meta.verticalExaggeration ?? 7}× for clarity · Ireland in muted grey ·{' '}
+            {useStaticFallback
+              ? fallbackReason === 'reduced'
+                ? 'Static view (reduced motion)'
+                : 'Static view (no WebGL)'
+              : 'Drag to tilt gently'}
+          </span>
+          {useStaticFallback && (
+            <button
+              type="button"
+              onClick={() => {
+                setFallbackReason(null);
+                setUseStaticFallback(false);
+                setAllow3D(true);
+                setRetryNonce((n) => n + 1);
+              }}
+              className="rounded border border-action/40 bg-white px-1.5 py-0.5 text-[10px] font-medium text-action hover:bg-ground"
+            >
+              {fallbackReason === 'reduced' ? 'Switch to 3D' : 'Retry 3D'}
+            </button>
+          )}
         </span>
         <span className="text-[9.5px] text-muted sm:rounded sm:bg-white/90 sm:px-2 sm:py-1 sm:text-[10px] sm:shadow-sm">
           Copernicus DEM GLO-30 · © DLR / Airbus / ESA
