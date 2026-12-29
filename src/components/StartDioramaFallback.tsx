@@ -34,7 +34,7 @@ export default function StartDioramaFallback({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const { width, height, heightsM, region, coastDist } = dem;
+    const { width, height, heightsM, region, coastDist, coastWidth, coastHeight } = dem;
     canvas.width = width;
     canvas.height = height;
 
@@ -42,37 +42,39 @@ export default function StartDioramaFallback({
     const out = img.data;
 
     // Soft low sun coming from the southwest
-    const lx = -0.62;
-    const ly = 0.52;
-    const lz = 0.58;
+    const lx = -0.60;
+    const ly = 0.48;
+    const lz = 0.64;
 
-    const shallowSea: [number, number, number] = [108, 174, 180];
-    const midSea: [number, number, number] = [74, 134, 158];
-    const deepSea: [number, number, number] = [49, 102, 132];
+    const shallowSea: [number, number, number] = [127, 192, 196]; // #7FC0C4
+    const deepSea: [number, number, number] = [47, 111, 134];     // #2F6F86
     const foam: [number, number, number] = [232, 241, 244];
 
-    const lowland: [number, number, number] = [128, 162, 114];
-    const upland: [number, number, number] = [150, 155, 108];
-    const moor: [number, number, number] = [142, 126, 101];
-    const rock: [number, number, number] = [124, 121, 114];
-    const irelandLow: [number, number, number] = [194, 200, 202];
-    const irelandHigh: [number, number, number] = [165, 172, 176];
+    const lowland: [number, number, number] = [128, 166, 92];
+    const upland: [number, number, number] = [153, 148, 102];
+    const moor: [number, number, number] = [135, 122, 94];
+    const rock: [number, number, number] = [120, 115, 107];
+    const irelandLow: [number, number, number] = [186, 191, 194];
+    const irelandHigh: [number, number, number] = [148, 153, 158];
 
     for (let z = 0; z < height; z++) {
+      const cz = Math.min(coastHeight - 1, Math.floor((z * coastHeight) / height));
       for (let x = 0; x < width; x++) {
         const i = z * width + x;
         const p = i * 4;
         const reg = region[i];
 
         if (reg === 0) {
-          const d = coastDist[i] / 255;
+          const cx = Math.min(coastWidth - 1, Math.floor((x * coastWidth) / width));
+          const rawCoast = coastDist[cz * coastWidth + cx] ?? 255;
+          const d = rawCoast / 255;
           let rgb: [number, number, number];
-          if (d < 0.08) {
-            rgb = lerpRgb(foam, shallowSea, d / 0.08);
-          } else if (d < 0.45) {
-            rgb = lerpRgb(shallowSea, midSea, (d - 0.08) / 0.37);
+          if (d < 0.025) {
+            rgb = lerpRgb(foam, shallowSea, d / 0.025);
+          } else if (d < 0.16) {
+            rgb = lerpRgb(shallowSea, deepSea, (d - 0.025) / 0.135);
           } else {
-            rgb = lerpRgb(midSea, deepSea, (d - 0.45) / 0.55);
+            rgb = deepSea;
           }
           out[p] = rgb[0];
           out[p + 1] = rgb[1];
@@ -86,26 +88,26 @@ export default function StartDioramaFallback({
         const hR = heightsM[z * width + Math.min(width - 1, x + 1)];
         const hU = heightsM[Math.max(0, z - 1) * width + x];
         const hD = heightsM[Math.min(height - 1, z + 1) * width + x];
-        const dx = (hR - hL) * 0.012;
-        const dz = (hD - hU) * 0.012;
+        const dx = (hR - hL) * 0.015;
+        const dz = (hD - hU) * 0.015;
         const invLen = 1 / Math.sqrt(dx * dx + dz * dz + 1);
         const nx = -dx * invLen;
         const ny = invLen;
         const nz = -dz * invLen;
-        const shade = clamp01(0.45 + 0.65 * Math.max(0, nx * lx + ny * ly + nz * lz));
+        const shade = clamp01(0.46 + 0.72 * Math.max(0, nx * lx + ny * ly + nz * lz));
 
-        const hNorm = clamp01(heightsM[i] / 950);
+        const hNorm = clamp01(heightsM[i] / 920);
         const slope = 1 - ny;
 
         let base: [number, number, number];
         if (reg === 2) {
           base = lerpRgb(irelandLow, irelandHigh, clamp01(hNorm * 1.4));
         } else {
-          if (hNorm < 0.25) base = lerpRgb(lowland, upland, hNorm / 0.25);
-          else if (hNorm < 0.58) base = lerpRgb(upland, moor, (hNorm - 0.25) / 0.33);
-          else base = lerpRgb(moor, rock, (hNorm - 0.58) / 0.42);
-          if (slope > 0.14) {
-            base = lerpRgb(base, rock, clamp01((slope - 0.14) * 3.0));
+          if (hNorm < 0.24) base = lerpRgb(lowland, upland, hNorm / 0.24);
+          else if (hNorm < 0.56) base = lerpRgb(upland, moor, (hNorm - 0.24) / 0.32);
+          else base = lerpRgb(moor, rock, (hNorm - 0.56) / 0.44);
+          if (slope > 0.10) {
+            base = lerpRgb(base, rock, clamp01((slope - 0.10) * 3.0));
           }
         }
 
@@ -120,27 +122,34 @@ export default function StartDioramaFallback({
   }, [dem]);
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#316684]">
-      <canvas
-        ref={canvasRef}
-        aria-label="Static shaded-relief elevation preview of Great Britain, Northern Ireland and Ireland"
-        className="h-full w-full object-contain"
-      />
-      <div className="pointer-events-none absolute inset-0">
-        {meta.cities.map((city) => {
-          const leftPct = (city.x / meta.worldWidth + 0.5) * 100;
-          const topPct = (city.z / meta.worldDepth + 0.5) * 100;
-          if (leftPct < 5 || leftPct > 95 || topPct < 5 || topPct > 95) return null;
-          return (
-            <div
-              key={city.name}
-              style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] font-medium text-ink"
-            >
-              <span className="rounded bg-white/85 px-1 py-0.5 shadow-sm">{city.name}</span>
-            </div>
-          );
-        })}
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#2F6F86]">
+      <div
+        className="relative h-full max-h-full max-w-full"
+        style={{ aspectRatio: `${dem.width} / ${dem.height}` }}
+      >
+        <canvas
+          ref={canvasRef}
+          aria-label="Static shaded-relief elevation preview of Great Britain, Northern Ireland and Ireland"
+          className="block h-full w-full"
+        />
+        <div className="pointer-events-none absolute inset-0">
+          {meta.cities.map((city) => {
+            const leftPct = (city.x / meta.worldWidth + 0.5) * 100;
+            const topPct = (city.z / meta.worldDepth + 0.5) * 100;
+            if (leftPct < 5 || leftPct > 95 || topPct < 5 || topPct > 95) return null;
+            return (
+              <div
+                key={city.name}
+                style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+                className="absolute -translate-x-1/2 -translate-y-full pb-1 text-[10px] font-medium text-ink"
+              >
+                <span className="whitespace-nowrap rounded border border-[#14232B]/20 bg-white/95 px-1.5 py-0.5 shadow-sm">
+                  {city.name}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
