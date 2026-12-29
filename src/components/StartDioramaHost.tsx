@@ -14,19 +14,6 @@ const LazyDiorama3D = dynamic(() => import('./StartDiorama3D'), {
   ssr: false,
 });
 
-function detectWebGLAvailable(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    if (!gl) return false;
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 class DioramaErrorBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
   { hasError: boolean }
@@ -57,13 +44,12 @@ export default function StartDioramaHost({
   useEffect(() => {
     let cancelled = false;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const hasWebGL = detectWebGLAvailable();
     const mobile = window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches;
 
     const timer = window.setTimeout(() => {
       if (cancelled) return;
       setIsMobile(mobile);
-      setUseStaticFallback(reducedMotion || !hasWebGL);
+      setUseStaticFallback(reducedMotion);
 
       fetch('/data/dem-uk.json')
         .then(async (metaRes) => {
@@ -76,7 +62,7 @@ export default function StartDioramaHost({
           ]);
           if (cancelled) return;
           setDemData({ dem: decodeDemFromImages(meta, heightImg, reliefImg, coastImg), meta });
-          if (!reducedMotion && hasWebGL) {
+          if (!reducedMotion) {
             setAllow3D(true);
           }
         })

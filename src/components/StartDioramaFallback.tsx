@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { DecodedDem, DemMeta } from '../lib/demCodec';
 
 function clamp01(x: number): number {
@@ -27,6 +27,9 @@ export default function StartDioramaFallback({
   meta: DemMeta;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const dragRef = useRef<{ active: boolean; x: number; y: number }>({ active: false, x: 0, y: 0 });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -122,10 +125,38 @@ export default function StartDioramaFallback({
   }, [dem]);
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#2F6F86]">
+    <div
+      className="relative flex h-full w-full cursor-grab items-center justify-center overflow-hidden bg-[#2F6F86] active:cursor-grabbing select-none"
+      onPointerDown={(e) => {
+        dragRef.current = { active: true, x: e.clientX, y: e.clientY };
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current.active) return;
+        const dx = e.clientX - dragRef.current.x;
+        const dy = e.clientY - dragRef.current.y;
+        dragRef.current.x = e.clientX;
+        dragRef.current.y = e.clientY;
+        setPan((p) => ({
+          x: Math.max(-320, Math.min(320, p.x + dx)),
+          y: Math.max(-320, Math.min(320, p.y + dy)),
+        }));
+      }}
+      onPointerUp={() => {
+        dragRef.current.active = false;
+      }}
+      onPointerLeave={() => {
+        dragRef.current.active = false;
+      }}
+      onWheel={(e) => {
+        setZoom((z) => Math.max(0.85, Math.min(3.5, z * (e.deltaY < 0 ? 1.1 : 0.9))));
+      }}
+    >
       <div
-        className="relative h-full max-h-full max-w-full"
-        style={{ aspectRatio: `${dem.width} / ${dem.height}` }}
+        className="relative h-full max-h-full max-w-full transition-transform duration-75"
+        style={{
+          aspectRatio: `${dem.width} / ${dem.height}`,
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+        }}
       >
         <canvas
           ref={canvasRef}
@@ -150,6 +181,39 @@ export default function StartDioramaFallback({
             );
           })}
         </div>
+      </div>
+
+      {/* Pan/zoom controls for static view */}
+      <div className="absolute right-3 top-3 z-10 flex flex-col gap-1">
+        <button
+          type="button"
+          onClick={() => setZoom((z) => Math.min(3.5, z * 1.25))}
+          aria-label="Zoom in"
+          className="h-7 w-7 rounded border border-[#14232B]/20 bg-white/90 text-sm font-semibold text-ink shadow-sm hover:bg-white"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          onClick={() => setZoom((z) => Math.max(0.85, z / 1.25))}
+          aria-label="Zoom out"
+          className="h-7 w-7 rounded border border-[#14232B]/20 bg-white/90 text-sm font-semibold text-ink shadow-sm hover:bg-white"
+        >
+          −
+        </button>
+        {(zoom !== 1 || pan.x !== 0 || pan.y !== 0) && (
+          <button
+            type="button"
+            onClick={() => {
+              setZoom(1);
+              setPan({ x: 0, y: 0 });
+            }}
+            aria-label="Reset view"
+            className="rounded border border-[#14232B]/20 bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-ink shadow-sm hover:bg-white"
+          >
+            Reset
+          </button>
+        )}
       </div>
     </div>
   );

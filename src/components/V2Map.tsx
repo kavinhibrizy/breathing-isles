@@ -28,19 +28,6 @@ import { ENGLAND_AREA_COUNT } from '../lib/conditionsCodec';
 import { BIVARIATE_COLORS, computeLiveResultSentence, describeBivariateCell } from '../lib/v2Analysis';
 import DataTablePanel from './DataTablePanel';
 
-function checkWebglSupported(): boolean {
-  if (typeof window === 'undefined') return true;
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    if (!gl) return false;
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function QuantileLegendBlock({
   title,
   subtitle,
@@ -249,7 +236,7 @@ export default function V2Map() {
   const prevHoverRef = useRef<number | null>(null);
 
   const [mapReady, setMapReady] = useState(false);
-  const [webglFailed] = useState(() => !checkWebglSupported());
+  const [webglFailed, setWebglFailed] = useState(false);
   const [hoverTip, setHoverTip] = useState<HoverTip | null>(null);
 
   const coastlineGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
@@ -270,7 +257,9 @@ export default function V2Map() {
     const pmtilesUrl = `pmtiles://${window.location.origin}/data/areas.pmtiles`;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const map = new maplibregl.Map({
+    let map: maplibregl.Map;
+    try {
+      map = new maplibregl.Map({
       container: containerRef.current,
       style: {
         version: 8,
@@ -390,6 +379,11 @@ export default function V2Map() {
       pitchWithRotate: false,
       attributionControl: { compact: true },
     });
+    } catch {
+      maplibregl.removeProtocol('pmtiles');
+      queueMicrotask(() => setWebglFailed(true));
+      return;
+    }
 
     map.touchZoomRotate.disableRotation();
 
